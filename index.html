@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="FlowBoard" />
+  <meta name="theme-color" content="#2563eb" />
+  <link rel="manifest" href="manifest.json" />
+  <title>FlowBoard — 高效个人工作看板</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-logo" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+              <line x1="9" y1="3" x2="9" y2="21"></line>
+              <line x1="15" y1="3" x2="15" y2="15"></line>
+            </svg>
+          </span>
+          <div>
+            <h1 class="brand-title">FlowBoard</h1>
+            <p class="brand-sub" id="todayDate"></p>
+          </div>
+        </div>
+
+        <!-- Multi-Board Tabs -->
+        <div class="board-tabs" id="boardTabs" aria-label="看板切换"></div>
+
+        <!-- Compact Efficiency Stats -->
+        <div class="stats-bar" aria-label="今日效率统计">
+          <div class="stat-pill">
+            <span class="stat-label">今日完成</span>
+            <span class="stat-value" id="statDone">0</span>
+          </div>
+          <div class="stat-pill" id="statWipPill">
+            <span class="stat-label">WIP</span>
+            <span class="stat-value" id="statWip">0/3</span>
+          </div>
+          <div class="stat-pill">
+            <span class="stat-label">专注</span>
+            <span class="stat-value" id="statFocus">0m</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Active Focus Timer Pill -->
+      <div class="focus-bar" id="focusBar">
+        <div class="focus-info">
+          <span class="focus-dot" id="focusDot"></span>
+          <span class="focus-mode-badge" id="focusModeBadge">专注</span>
+          <span class="focus-task-name" id="focusTaskName">选择卡片开始专注</span>
+        </div>
+        <div class="focus-controls">
+          <select id="focusDurationSelect" class="focus-select" title="计时时长">
+            <option value="5">5m 休</option>
+            <option value="15">15m</option>
+            <option value="25" selected>25m</option>
+            <option value="45">45m</option>
+          </select>
+          <span class="focus-clock" id="focusClock">25:00</span>
+          <button class="icon-btn primary-soft" id="focusToggleBtn" title="开始/暂停 (Space)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+          </button>
+          <button class="icon-btn" id="focusResetBtn" title="重置计时器">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>
+          </button>
+          <button class="icon-btn" id="zenModeBtn" title="进入沉浸专注模式 (Z)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <button class="btn btn-primary" id="newTaskBtn" title="新建任务 (N)">
+          <span>+ 新建</span>
+          <kbd>N</kbd>
+        </button>
+        <button class="btn btn-ghost btn-sm" id="newsBtn" title="资讯窗口 (快捷键 I)">
+          <span>📰 资讯</span>
+          <span class="unread-badge" id="newsUnreadBadge" hidden>0</span>
+        </button>
+        <button class="btn btn-ghost btn-sm" id="reviewBtn" title="每日复盘与日报导出 (R)">复盘/日报</button>
+        <button class="btn btn-ghost btn-sm" id="archiveBtn" title="查看归档库">归档</button>
+        <button class="icon-btn" id="undoBtn" title="撤销上一步 (Cmd/Ctrl+Z)" disabled>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"></path><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"></path></svg>
+        </button>
+        <button class="btn btn-ghost btn-sm" id="cloudSyncBtn" title="跨设备云同步（电脑 + 手机）">☁️ 云同步</button>
+        <button class="icon-btn" id="exportBtn" title="导出 JSON 备份">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+        </button>
+        <button class="icon-btn" id="importBtn" title="导入 JSON 备份">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+        </button>
+        <input type="file" id="importFileInput" accept="application/json" hidden />
+        <button class="icon-btn" id="themeToggleBtn" title="切换深浅色主题 (T)">
+          <svg id="themeIcon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Toolbar: View Switch, Search & Filters -->
+    <section class="toolbar" aria-label="视图、筛选与搜索">
+      <!-- View Switcher -->
+      <div class="segmented" id="viewSwitcher" role="tablist">
+        <button class="seg-btn active" data-view="kanban">看板视图</button>
+        <button class="seg-btn" data-view="matrix">四象限</button>
+      </div>
+
+      <div class="search-wrap">
+        <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+        <input type="text" id="searchInput" class="search-input" placeholder="搜索任务... (按 / 聚焦)" />
+        <button class="search-clear" id="searchClearBtn" hidden aria-label="清除搜索">&times;</button>
+      </div>
+
+      <div class="filter-group" id="priorityFilters">
+        <button class="chip active" data-priority="all">全部</button>
+        <button class="chip" data-priority="mit">★ MIT</button>
+        <button class="chip" data-priority="p0"><span class="dot p0"></span>紧急</button>
+        <button class="chip" data-priority="p1"><span class="dot p1"></span>高</button>
+        <button class="chip" data-priority="p2"><span class="dot p2"></span>中</button>
+        <button class="chip" data-priority="p3"><span class="dot p3"></span>低</button>
+      </div>
+
+      <div class="filter-group" id="tagFilters"></div>
+
+      <div class="toolbar-right">
+        <span class="sync-status" id="syncStatus" hidden></span>
+        <label class="wip-setting" title="限制同时进行中的任务数量">
+          <span>WIP</span>
+          <input type="number" id="wipLimitInput" min="1" max="10" value="3" />
+        </label>
+        <button class="btn btn-ghost btn-sm" id="shortcutsBtn" title="快捷键说明">?</button>
+      </div>
+    </section>
+
+    <!-- Main Workspace (Kanban or Matrix) -->
+    <main class="board" id="board" aria-label="任务看板"></main>
+    <main class="matrix" id="matrix" hidden aria-label="四象限视图"></main>
+  </div>
+
+  <!-- Zen Focus Mode Overlay -->
+  <div class="zen-overlay" id="zenOverlay" hidden>
+    <div class="zen-card">
+      <div class="zen-top">
+        <span class="zen-badge" id="zenModeLabel">深度专注中</span>
+        <button class="btn btn-ghost btn-sm" id="exitZenBtn">退出专注 (Esc)</button>
+      </div>
+      <h2 class="zen-task-title" id="zenTaskTitle">未选择任务</h2>
+      <p class="zen-task-desc" id="zenTaskDesc"></p>
+
+      <div class="zen-clock" id="zenClock">25:00</div>
+
+      <div class="zen-actions">
+        <button class="btn btn-primary" id="zenToggleBtn">开始专注</button>
+        <button class="btn btn-ghost" id="zenSwitchBreakBtn">切换 5m 短休</button>
+        <button class="btn btn-ghost" id="zenCompleteTaskBtn">完成此任务 ✓</button>
+      </div>
+
+      <div class="zen-subtasks" id="zenSubtasks"></div>
+    </div>
+  </div>
+
+  <!-- Task Create / Edit Modal -->
+  <div class="modal-backdrop" id="taskModalBackdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-header">
+        <h2 id="modalTitle">新建任务</h2>
+        <button class="icon-btn" id="closeTaskModalBtn" aria-label="关闭">&times;</button>
+      </div>
+
+      <form id="taskForm" class="modal-body">
+        <input type="hidden" id="taskIdInput" />
+
+        <div class="form-group">
+          <div class="label-row">
+            <label for="taskTitleInput">任务标题 <span class="req">*</span></label>
+            <label class="mit-toggle">
+              <input type="checkbox" id="taskMitInput" />
+              <span>★ 设为今日 MIT (核心任务)</span>
+            </label>
+          </div>
+          <input type="text" id="taskTitleInput" required placeholder="例如：完成 Q4 产品路线图初稿" autocomplete="off" />
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="taskColumnInput">状态列</label>
+            <select id="taskColumnInput">
+              <option value="backlog">待办箱</option>
+              <option value="today">今日聚焦</option>
+              <option value="doing">进行中</option>
+              <option value="done">已完成</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="taskPriorityInput">优先级 / 象限</label>
+            <select id="taskPriorityInput">
+              <option value="p0">P0 · 紧急且重要</option>
+              <option value="p1">P1 · 重要不紧急</option>
+              <option value="p2" selected>P2 · 紧急不重要</option>
+              <option value="p3">P3 · 不紧急不重要</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="taskDueInput">截止日期</label>
+            <input type="date" id="taskDueInput" />
+          </div>
+        </div>
+
+        <div class="form-row form-row-2">
+          <div class="form-group">
+            <label for="taskRecurrenceInput">周期重复</label>
+            <select id="taskRecurrenceInput">
+              <option value="none">不重复</option>
+              <option value="daily">每天重复</option>
+              <option value="weekly">每周重复</option>
+              <option value="monthly">每月重复</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="taskEstPomoInput">预估番茄数 (🍅)</label>
+            <input type="number" id="taskEstPomoInput" min="0" max="20" value="0" placeholder="0 表示不设预估" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="taskTagsInput">标签（逗号分隔）</label>
+          <input type="text" id="taskTagsInput" placeholder="例如：深度工作, 产品, 沟通" />
+          <div class="tag-suggestions">
+            <button type="button" class="tag-pick" data-tag="深度工作">+ 深度工作</button>
+            <button type="button" class="tag-pick" data-tag="沟通">+ 沟通</button>
+            <button type="button" class="tag-pick" data-tag="研发">+ 研发</button>
+            <button type="button" class="tag-pick" data-tag="学习">+ 学习</button>
+            <button type="button" class="tag-pick" data-tag="复盘">+ 复盘</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="taskDescInput">备注 / 验收标准</label>
+          <textarea id="taskDescInput" rows="3" placeholder="写下关键背景、链接或完成标准..."></textarea>
+        </div>
+
+        <div class="form-group">
+          <label>子任务清单</label>
+          <div id="subtasksList" class="subtasks-editor"></div>
+          <div class="subtask-add-row">
+            <input type="text" id="newSubtaskInput" placeholder="输入子任务后按回车添加..." />
+            <button type="button" class="btn btn-ghost btn-sm" id="addSubtaskBtn">添加</button>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-danger-ghost" id="deleteTaskBtn" hidden>删除任务</button>
+          <div class="modal-footer-right">
+            <button type="button" class="btn btn-ghost" id="cancelTaskBtn">取消</button>
+            <button type="submit" class="btn btn-primary">保存任务</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Daily Review & Report Modal -->
+  <div class="modal-backdrop" id="reviewModalBackdrop" hidden>
+    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="reviewTitle">
+      <div class="modal-header">
+        <h2 id="reviewTitle">复盘与日报 / 年度汇总</h2>
+        <button class="icon-btn" id="closeReviewBtn" aria-label="关闭">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="review-summary" id="reviewSummary"></div>
+
+        <div class="review-controls">
+          <div class="segmented" id="reportScopeTabs">
+            <button class="seg-btn active" data-scope="today">今日日报</button>
+            <button class="seg-btn" data-scope="week">本周周报</button>
+            <button class="seg-btn" data-scope="year">今年全部完成</button>
+          </div>
+          <label class="mit-toggle">
+            <input type="checkbox" id="reportAllBoardsCheck" checked />
+            <span>包含所有看板</span>
+          </label>
+        </div>
+
+        <textarea id="reportOutput" class="report-textarea" rows="12"></textarea>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" id="rolloverBtn" title="将未完成且已逾期/今日截止的任务顺延到明天">未完成顺延到明天</button>
+          <div class="modal-footer-right">
+            <button type="button" class="btn btn-primary" id="copyReportBtn">一键复制 Markdown</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Archive Modal -->
+  <div class="modal-backdrop" id="archiveModalBackdrop" hidden>
+    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="archiveTitle">
+      <div class="modal-header">
+        <h2 id="archiveTitle">归档库（历史已完成）</h2>
+        <button class="icon-btn" id="closeArchiveBtn" aria-label="关闭">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="archive-toolbar">
+          <input type="text" id="archiveSearchInput" class="search-input" placeholder="搜索归档任务..." />
+          <button class="btn btn-ghost btn-sm" id="copyYearArchiveBtn">复制今年全部完成</button>
+        </div>
+        <div id="archiveList" class="archive-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Cloud Sync Modal -->
+  <div class="modal-backdrop" id="syncModalBackdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="syncModalTitle">
+      <div class="modal-header">
+        <h2 id="syncModalTitle">跨设备云同步（电脑 + 手机）</h2>
+        <button class="icon-btn" id="closeSyncBtn" aria-label="关闭">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="sync-banner" id="cloudSyncBanner">
+          <span>未配置云同步（当前仅保存在本机浏览器）</span>
+        </div>
+
+        <div class="form-group">
+          <div class="label-row">
+            <label for="gistTokenInput">GitHub Personal Access Token (仅需 gist 权限)</label>
+            <a class="helper-link" href="https://github.com/settings/tokens/new?scopes=gist&description=FlowBoard" target="_blank" rel="noopener">一键去 GitHub 生成 ↗</a>
+          </div>
+          <input type="password" id="gistTokenInput" placeholder="ghp_xxxxxxxxxxxx 或 github_pat_xxxx" autocomplete="off" />
+        </div>
+
+        <div class="form-group">
+          <label for="gistIdInput">Gist ID（首次留空，保存时自动创建私有 Gist）</label>
+          <input type="text" id="gistIdInput" placeholder="例如：a1b2c3d4e5f6...（第二台设备粘贴此 ID 或用下方口令）" autocomplete="off" />
+        </div>
+
+        <div class="sync-actions-row">
+          <button type="button" class="btn btn-primary" id="saveCloudSyncBtn">保存并立即同步</button>
+          <button type="button" class="btn btn-ghost" id="pullCloudBtn">从云端拉取</button>
+          <button type="button" class="btn btn-ghost" id="pushCloudBtn">推送到云端</button>
+        </div>
+
+        <div class="sync-divider"></div>
+
+        <div class="form-group">
+          <label>快速配对手机 / 其他设备</label>
+          <div class="subtask-add-row">
+            <input type="text" id="pairingCodeInput" placeholder="在新设备粘贴配对口令，点击导入即可完成配置" />
+            <button type="button" class="btn btn-ghost btn-sm" id="applyPairingBtn">导入配对</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="copyPairingBtn">复制口令</button>
+          </div>
+          <p class="form-hint">提示：配对口令包含你的 Token 与 Gist ID，请仅通过私人备忘录/微信文件传输助手发给自己。</p>
+        </div>
+
+        <div class="sync-divider"></div>
+
+        <div class="sync-local-row">
+          <div>
+            <div class="sync-local-title">本地文件直连（仅电脑 Chrome / Edge / Arc）</div>
+            <div class="form-hint">也可绑定电脑云盘里的本地 JSON 文件自动落盘</div>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="fileSyncBtn">绑定本地文件</button>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-danger-ghost" id="disconnectCloudBtn" hidden>断开云同步</button>
+          <div class="modal-footer-right">
+            <button type="button" class="btn btn-ghost" id="closeSyncFooterBtn">关闭</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- News Slide-Over Drawer -->
+  <div class="drawer-backdrop" id="newsDrawerBackdrop" hidden>
+    <aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="newsDrawerTitle">
+      <div class="modal-header">
+        <div class="news-header-left">
+          <h2 id="newsDrawerTitle">📰 资讯推送</h2>
+          <span class="badge" id="newsSourceStatus">本地</span>
+        </div>
+        <div class="news-header-actions">
+          <button class="icon-btn" id="newsRefreshBtn" title="立即刷新资讯">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
+          </button>
+          <button class="btn btn-ghost btn-sm" id="newsConfigToggleBtn">接入设置</button>
+          <button class="icon-btn" id="closeNewsBtn" aria-label="关闭">&times;</button>
+        </div>
+      </div>
+
+      <!-- News Config / Push Guide Panel (collapsible) -->
+      <div class="news-config-panel" id="newsConfigPanel" hidden>
+        <div class="form-group">
+          <label for="newsFeedUrlInput">方式 A：外部资讯 JSON 地址（可选）</label>
+          <div class="subtask-add-row">
+            <input type="url" id="newsFeedUrlInput" placeholder="https://example.com/news.json（需允许跨域 CORS）" />
+            <button type="button" class="btn btn-primary btn-sm" id="saveNewsUrlBtn">保存</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <div class="label-row">
+            <label>方式 B：从你的手机推送脚本同步推到这里（推荐）</label>
+            <button type="button" class="btn btn-ghost btn-sm" id="copyPushCurlBtn">复制推送脚本</button>
+          </div>
+          <textarea id="newsPushSnippet" class="report-textarea news-snippet" rows="5" readonly></textarea>
+          <p class="form-hint">已配置「☁️ 云同步」后，将上述请求加到你原有的手机推送流程末尾，即可自动同步写入同一 Gist 的 <code>flowboard-news.json</code>。</p>
+        </div>
+
+        <div class="sync-divider"></div>
+
+        <div class="form-group">
+          <label>手动添加一条测试/自选资讯</label>
+          <div class="subtask-add-row">
+            <input type="text" id="manualNewsTitleInput" placeholder="资讯标题..." />
+            <input type="url" id="manualNewsUrlInput" placeholder="链接（可选）" />
+            <button type="button" class="btn btn-ghost btn-sm" id="addManualNewsBtn">添加</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- News Filter Bar -->
+      <div class="news-filter-bar">
+        <div class="segmented" id="newsFilterTabs">
+          <button class="seg-btn active" data-filter="all">全部</button>
+          <button class="seg-btn" data-filter="unread">未读</button>
+          <button class="seg-btn" data-filter="saved">★ 收藏</button>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="markAllReadBtn">全部标为已读</button>
+      </div>
+
+      <!-- News List -->
+      <div class="news-list" id="newsList"></div>
+    </aside>
+  </div>
+
+  <!-- Shortcuts Modal -->
+  <div class="modal-backdrop" id="shortcutsModalBackdrop" hidden>
+    <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="shortcutsTitle">
+      <div class="modal-header">
+        <h2 id="shortcutsTitle">键盘快捷键</h2>
+        <button class="icon-btn" id="closeShortcutsBtn" aria-label="关闭">&times;</button>
+      </div>
+      <div class="modal-body shortcuts-list">
+        <div class="shortcut-row"><span>新建任务</span><kbd>N</kbd></div>
+        <div class="shortcut-row"><span>聚焦搜索框</span><kbd>/</kbd></div>
+        <div class="shortcut-row"><span>开始 / 暂停专注计时</span><kbd>Space</kbd></div>
+        <div class="shortcut-row"><span>进入沉浸专注模式</span><kbd>Z</kbd></div>
+        <div class="shortcut-row"><span>打开复盘 / 日报弹窗</span><kbd>R</kbd></div>
+        <div class="shortcut-row"><span>打开 / 关闭资讯窗口</span><kbd>I</kbd></div>
+        <div class="shortcut-row"><span>切换深浅色主题</span><kbd>T</kbd></div>
+        <div class="shortcut-row"><span>撤销上一步操作</span><kbd>Cmd / Ctrl + Z</kbd></div>
+        <div class="shortcut-row"><span>关闭弹窗 / 退出专注</span><kbd>Esc</kbd></div>
+        <div class="shortcut-row"><span>快捷键帮助</span><kbd>?</kbd></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
