@@ -1,0 +1,2508 @@
+(() => {
+  'use strict';
+
+  const STORAGE_KEY = 'flowboard_personal_kanban_v1';
+  const SYNC_CONFIG_KEY = 'flowboard_cloud_sync_v1';
+  const GIST_FILENAME = 'flowboard-data.json';
+  const NEWS_GIST_FILENAME = 'flowboard-news.json';
+
+  const COLUMNS = [
+    { id: 'backlog', title: '待办箱', color: '#64748b', placeholder: '+ 快速收集想法，回车添加' },
+    { id: 'today', title: '今日聚焦', color: '#2563eb', placeholder: '+ 添加今天要推进的事' },
+    { id: 'doing', title: '进行中', color: '#d97706', placeholder: '+ 正在执行（严控 WIP）' },
+    { id: 'done', title: '已完成', color: '#059669', placeholder: '+ 记录已完成事项' }
+  ];
+
+  const QUADRANTS = [
+    { id: 'p0', title: 'P0 · 紧急且重要', sub: '立刻推进', color: '#ef4444' },
+    { id: 'p1', title: 'P1 · 重要不紧急', sub: '安排时间块', color: '#f97316' },
+    { id: 'p2', title: 'P2 · 紧急不重要', sub: '限时快速处理', color: '#3b82f6' },
+    { id: 'p3', title: 'P3 · 不紧急不重要', sub: '酌情延后/舍弃', color: '#94a3b8' }
+  ];
+
+  const PRIORITY_LABELS = { p0: '紧急', p1: '高', p2: '中', p3: '低' };
+  const PRIORITY_ORDER = { p0: 0, p1: 1, p2: 2, p3: 3 };
+  const RECURRENCE_LABELS = { none: '', daily: '每日', weekly: '每周', monthly: '每月' };
+
+  function toISODate(dateObj) {
+    const d = dateObj instanceof Date ? dateObj : new Date(dateObj);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function todayISO(offsetDays = 0) {
+    const d = new Date();
+    d.setDate(d.getDate() + offsetDays);
+    return toISODate(d);
+  }
+
+  function nextRecurrenceDate(baseDateStr, recurrence) {
+    const d = baseDateStr ? new Date(baseDateStr + 'T00:00:00') : new Date();
+    if (recurrence === 'daily') d.setDate(d.getDate() + 1);
+    else if (recurrence === 'weekly') d.setDate(d.getDate() + 7);
+    else if (recurrence === 'monthly') d.setMonth(d.getMonth() + 1);
+    return toISODate(d);
+  }
+
+  function createId(prefix = 't') {
+    return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+
+  function defaultBoards() {
+    return [
+      { id: 'work', name: '工作' },
+      { id: 'personal', name: '个人' },
+      { id: 'side', name: '成长' }
+    ];
+  }
+
+  function defaultState() {
+    return {
+      theme: 'light',
+      wipLimit: 3,
+      focusMinutesToday: 25,
+      focusDate: todayISO(),
+      boards: defaultBoards(),
+      activeBoardId: 'work',
+      archive: [],
+      newsFeedUrl: '',
+      news: [
+        {
+          id: 'welcome_news_1',
+          title: '欢迎使用「资讯窗口」：支持同步接收你手机的每日资讯推送',
+          summary: '点击右上角「接入设置」可查看推送接入代码，或配置外部 JSON 订阅地址。看到有价值的资讯，点下方「转成任务」可直接加入待办箱。',
+          url: '',
+          source: '系统引导',
+          publishedAt: Date.now(),
+          read: false,
+          saved: false
+        }
+      ],
+      updatedAt: Date.now(),
+      tasks: [
+        {
+          id: createId(),
+          boardId: 'work',
+          title: '梳理本周核心 OKR 与 3 件最重要的事',
+          desc: '聚焦高杠杆产出，把不紧急不重要的事项先放回待办箱。',
+          column: 'doing',
+          priority: 'p0',
+          mit: true,
+          due: todayISO(0),
+          recurrence: 'weekly',
+          tags: ['深度工作', '复盘'],
+          subtasks: [
+            { id: createId('s'), text: '回顾上周未完成事项', done: true },
+            { id: createId('s'), text: '确定本周 Top 3 目标', done: true },
+            { id: createId('s'), text: '拆解到每日时间块', done: false }
+          ],
+          pomodoros: 1,
+          estPomodoros: 3,
+          createdAt: Date.now() - 3600000,
+          completedAt: null
+        },
+        {
+          id: createId(),
+          boardId: 'work',
+          title: '输出核心方案文档 V1',
+          desc: '包含背景、目标、关键里程碑和风险预案。',
+          column: 'today',
+          priority: 'p1',
+          mit: true,
+          due: todayISO(1),
+          recurrence: 'none',
+          tags: ['深度工作'],
+          subtasks: [
+            { id: createId('s'), text: '列出一级大纲', done: true },
+            { id: createId('s'), text: '补充数据支撑与排期', done: false }
+          ],
+          pomodoros: 0,
+          estPomodoros: 4,
+          createdAt: Date.now() - 7200000,
+          completedAt: null
+        },
+        {
+          id: createId(),
+          boardId: 'work',
+          title: '同步项目进度 & 确认依赖排期',
+          desc: '15 分钟高效对齐，会议前先发议程。',
+          column: 'today',
+          priority: 'p2',
+          mit: false,
+          due: todayISO(0),
+          recurrence: 'daily',
+          tags: ['沟通'],
+          subtasks: [],
+          pomodoros: 0,
+          estPomodoros: 1,
+          createdAt: Date.now() - 10800000,
+          completedAt: null
+        },
+        {
+          id: createId(),
+          boardId: 'work',
+          title: '整理常用工具与效率快捷键清单',
+          desc: '',
+          column: 'backlog',
+          priority: 'p3',
+          mit: false,
+          due: '',
+          recurrence: 'none',
+          tags: ['学习'],
+          subtasks: [],
+          pomodoros: 0,
+          estPomodoros: 0,
+          createdAt: Date.now() - 14400000,
+          completedAt: null
+        },
+        {
+          id: createId(),
+          boardId: 'work',
+          title: '清空收件箱与待回复消息',
+          desc: '遵循两分钟原则，能立刻回复的直接处理完。',
+          column: 'done',
+          priority: 'p2',
+          mit: false,
+          due: todayISO(0),
+          recurrence: 'daily',
+          tags: ['沟通'],
+          subtasks: [],
+          pomodoros: 1,
+          estPomodoros: 1,
+          createdAt: Date.now() - 18000000,
+          completedAt: Date.now() - 1200000
+        }
+      ]
+    };
+  }
+
+  function normalizeState(raw) {
+    const base = defaultState();
+    if (!raw || !Array.isArray(raw.tasks)) return base;
+
+    const boards = Array.isArray(raw.boards) && raw.boards.length > 0 ? raw.boards : defaultBoards();
+    const defaultBoardId = boards[0].id;
+    const activeBoardId = boards.some(b => b.id === raw.activeBoardId) ? raw.activeBoardId : defaultBoardId;
+
+    const normalizeTask = t => ({
+      id: t.id || createId(),
+      boardId: t.boardId || defaultBoardId,
+      title: t.title || '未命名任务',
+      desc: t.desc || '',
+      column: t.column || 'backlog',
+      priority: t.priority || 'p2',
+      mit: Boolean(t.mit),
+      due: t.due || '',
+      recurrence: t.recurrence || 'none',
+      tags: Array.isArray(t.tags) ? t.tags : [],
+      subtasks: Array.isArray(t.subtasks) ? t.subtasks : [],
+      pomodoros: Number(t.pomodoros) || 0,
+      estPomodoros: Number(t.estPomodoros) || 0,
+      createdAt: t.createdAt || Date.now(),
+      completedAt: t.completedAt || null
+    });
+
+    const isSameDay = raw.focusDate === todayISO();
+    return {
+      theme: raw.theme === 'dark' ? 'dark' : 'light',
+      wipLimit: Math.max(1, Math.min(10, Number(raw.wipLimit) || 3)),
+      focusMinutesToday: isSameDay ? Number(raw.focusMinutesToday) || 0 : 0,
+      focusDate: todayISO(),
+      boards,
+      activeBoardId,
+      newsFeedUrl: typeof raw.newsFeedUrl === 'string' ? raw.newsFeedUrl : '',
+      news: Array.isArray(raw.news) ? raw.news : base.news,
+      updatedAt: Number(raw.updatedAt) || Date.now(),
+      tasks: raw.tasks.map(normalizeTask),
+      archive: Array.isArray(raw.archive) ? raw.archive.map(normalizeTask) : []
+    };
+  }
+
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return defaultState();
+      return normalizeState(JSON.parse(raw));
+    } catch {
+      return defaultState();
+    }
+  }
+
+  let state = loadState();
+  const undoStack = [];
+  let fileHandle = null;
+
+  function pushUndoSnapshot() {
+    undoStack.push(
+      JSON.stringify({
+        boards: state.boards,
+        activeBoardId: state.activeBoardId,
+        tasks: state.tasks,
+        archive: state.archive
+      })
+    );
+    if (undoStack.length > 30) undoStack.shift();
+    updateUndoBtn();
+  }
+
+  function undo() {
+    if (undoStack.length === 0) return;
+    const prev = JSON.parse(undoStack.pop());
+    state.boards = prev.boards;
+    state.activeBoardId = prev.activeBoardId;
+    state.tasks = prev.tasks;
+    state.archive = prev.archive;
+    saveState();
+    render();
+    updateUndoBtn();
+    showToast('已撤销上一步操作');
+  }
+
+  async function syncToLocalFile() {
+    if (!fileHandle) return;
+    try {
+      const writable = await fileHandle.createWritable();
+      await writable.write(JSON.stringify(state, null, 2));
+      await writable.close();
+      els.syncStatus.hidden = false;
+      els.syncStatus.textContent = `已同步: ${fileHandle.name}`;
+      els.fileSyncBtn.classList.add('synced');
+    } catch {
+      els.syncStatus.hidden = false;
+      els.syncStatus.textContent = '本地同步权限失效';
+      els.fileSyncBtn.classList.remove('synced');
+    }
+  }
+
+  function loadSyncConfig() {
+    try {
+      const raw = localStorage.getItem(SYNC_CONFIG_KEY);
+      if (!raw) return { token: '', gistId: '', lastSyncAt: 0 };
+      const parsed = JSON.parse(raw);
+      return {
+        token: parsed.token || '',
+        gistId: parsed.gistId || '',
+        lastSyncAt: Number(parsed.lastSyncAt) || 0
+      };
+    } catch {
+      return { token: '', gistId: '', lastSyncAt: 0 };
+    }
+  }
+
+  let syncConfig = loadSyncConfig();
+  let cloudPushTimer = null;
+  let lastAutoPullAt = 0;
+
+  function saveSyncConfig() {
+    localStorage.setItem(SYNC_CONFIG_KEY, JSON.stringify(syncConfig));
+  }
+
+  function saveState(skipCloudPush = false) {
+    if (!skipCloudPush) {
+      state.updatedAt = Date.now();
+    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    syncToLocalFile();
+    if (!skipCloudPush && syncConfig.token && syncConfig.gistId) {
+      clearTimeout(cloudPushTimer);
+      cloudPushTimer = setTimeout(() => pushToGist(true), 1500);
+    }
+  }
+
+  // UI state
+  const ui = {
+    view: 'kanban', // 'kanban' | 'matrix'
+    search: '',
+    priority: 'all', // 'all' | 'mit' | 'p0' | 'p1' | 'p2' | 'p3'
+    tag: 'all',
+    draggingId: null,
+    editingSubtasks: [],
+    reportScope: 'today', // 'today' | 'week' | 'year'
+    newsFilter: 'all' // 'all' | 'unread' | 'saved'
+  };
+
+  // Focus timer state
+  const timer = {
+    taskId: null,
+    mode: 'focus', // 'focus' | 'break'
+    durationMin: 25,
+    remainingSec: 25 * 60,
+    running: false,
+    intervalId: null
+  };
+
+  // DOM refs
+  const els = {
+    todayDate: document.getElementById('todayDate'),
+    boardTabs: document.getElementById('boardTabs'),
+    statDone: document.getElementById('statDone'),
+    statWip: document.getElementById('statWip'),
+    statWipPill: document.getElementById('statWipPill'),
+    statFocus: document.getElementById('statFocus'),
+    board: document.getElementById('board'),
+    matrix: document.getElementById('matrix'),
+    viewSwitcher: document.getElementById('viewSwitcher'),
+    searchInput: document.getElementById('searchInput'),
+    searchClearBtn: document.getElementById('searchClearBtn'),
+    priorityFilters: document.getElementById('priorityFilters'),
+    tagFilters: document.getElementById('tagFilters'),
+    wipLimitInput: document.getElementById('wipLimitInput'),
+    syncStatus: document.getElementById('syncStatus'),
+
+    newTaskBtn: document.getElementById('newTaskBtn'),
+    newsBtn: document.getElementById('newsBtn'),
+    newsUnreadBadge: document.getElementById('newsUnreadBadge'),
+    reviewBtn: document.getElementById('reviewBtn'),
+    archiveBtn: document.getElementById('archiveBtn'),
+    undoBtn: document.getElementById('undoBtn'),
+    cloudSyncBtn: document.getElementById('cloudSyncBtn'),
+    fileSyncBtn: document.getElementById('fileSyncBtn'),
+    exportBtn: document.getElementById('exportBtn'),
+    importBtn: document.getElementById('importBtn'),
+    importFileInput: document.getElementById('importFileInput'),
+    themeToggleBtn: document.getElementById('themeToggleBtn'),
+    themeIcon: document.getElementById('themeIcon'),
+    shortcutsBtn: document.getElementById('shortcutsBtn'),
+
+    // Focus bar & Zen mode
+    focusBar: document.getElementById('focusBar'),
+    focusModeBadge: document.getElementById('focusModeBadge'),
+    focusTaskName: document.getElementById('focusTaskName'),
+    focusDurationSelect: document.getElementById('focusDurationSelect'),
+    focusClock: document.getElementById('focusClock'),
+    focusToggleBtn: document.getElementById('focusToggleBtn'),
+    focusResetBtn: document.getElementById('focusResetBtn'),
+    zenModeBtn: document.getElementById('zenModeBtn'),
+    zenOverlay: document.getElementById('zenOverlay'),
+    zenModeLabel: document.getElementById('zenModeLabel'),
+    exitZenBtn: document.getElementById('exitZenBtn'),
+    zenTaskTitle: document.getElementById('zenTaskTitle'),
+    zenTaskDesc: document.getElementById('zenTaskDesc'),
+    zenClock: document.getElementById('zenClock'),
+    zenToggleBtn: document.getElementById('zenToggleBtn'),
+    zenSwitchBreakBtn: document.getElementById('zenSwitchBreakBtn'),
+    zenCompleteTaskBtn: document.getElementById('zenCompleteTaskBtn'),
+    zenSubtasks: document.getElementById('zenSubtasks'),
+
+    // Task modal
+    taskModalBackdrop: document.getElementById('taskModalBackdrop'),
+    modalTitle: document.getElementById('modalTitle'),
+    closeTaskModalBtn: document.getElementById('closeTaskModalBtn'),
+    cancelTaskBtn: document.getElementById('cancelTaskBtn'),
+    deleteTaskBtn: document.getElementById('deleteTaskBtn'),
+    taskForm: document.getElementById('taskForm'),
+    taskIdInput: document.getElementById('taskIdInput'),
+    taskTitleInput: document.getElementById('taskTitleInput'),
+    taskMitInput: document.getElementById('taskMitInput'),
+    taskColumnInput: document.getElementById('taskColumnInput'),
+    taskPriorityInput: document.getElementById('taskPriorityInput'),
+    taskDueInput: document.getElementById('taskDueInput'),
+    taskRecurrenceInput: document.getElementById('taskRecurrenceInput'),
+    taskEstPomoInput: document.getElementById('taskEstPomoInput'),
+    taskTagsInput: document.getElementById('taskTagsInput'),
+    taskDescInput: document.getElementById('taskDescInput'),
+    subtasksList: document.getElementById('subtasksList'),
+    newSubtaskInput: document.getElementById('newSubtaskInput'),
+    addSubtaskBtn: document.getElementById('addSubtaskBtn'),
+
+    // Review modal
+    reviewModalBackdrop: document.getElementById('reviewModalBackdrop'),
+    closeReviewBtn: document.getElementById('closeReviewBtn'),
+    reviewSummary: document.getElementById('reviewSummary'),
+    reportScopeTabs: document.getElementById('reportScopeTabs'),
+    reportAllBoardsCheck: document.getElementById('reportAllBoardsCheck'),
+    reportOutput: document.getElementById('reportOutput'),
+    rolloverBtn: document.getElementById('rolloverBtn'),
+    copyReportBtn: document.getElementById('copyReportBtn'),
+
+    // Archive modal
+    archiveModalBackdrop: document.getElementById('archiveModalBackdrop'),
+    closeArchiveBtn: document.getElementById('closeArchiveBtn'),
+    archiveSearchInput: document.getElementById('archiveSearchInput'),
+    copyYearArchiveBtn: document.getElementById('copyYearArchiveBtn'),
+    archiveList: document.getElementById('archiveList'),
+
+    // Cloud sync modal
+    syncModalBackdrop: document.getElementById('syncModalBackdrop'),
+    closeSyncBtn: document.getElementById('closeSyncBtn'),
+    closeSyncFooterBtn: document.getElementById('closeSyncFooterBtn'),
+    cloudSyncBanner: document.getElementById('cloudSyncBanner'),
+    gistTokenInput: document.getElementById('gistTokenInput'),
+    gistIdInput: document.getElementById('gistIdInput'),
+    saveCloudSyncBtn: document.getElementById('saveCloudSyncBtn'),
+    pullCloudBtn: document.getElementById('pullCloudBtn'),
+    pushCloudBtn: document.getElementById('pushCloudBtn'),
+    pairingCodeInput: document.getElementById('pairingCodeInput'),
+    applyPairingBtn: document.getElementById('applyPairingBtn'),
+    copyPairingBtn: document.getElementById('copyPairingBtn'),
+    disconnectCloudBtn: document.getElementById('disconnectCloudBtn'),
+
+    // News drawer
+    newsDrawerBackdrop: document.getElementById('newsDrawerBackdrop'),
+    newsSourceStatus: document.getElementById('newsSourceStatus'),
+    newsRefreshBtn: document.getElementById('newsRefreshBtn'),
+    newsConfigToggleBtn: document.getElementById('newsConfigToggleBtn'),
+    closeNewsBtn: document.getElementById('closeNewsBtn'),
+    newsConfigPanel: document.getElementById('newsConfigPanel'),
+    newsFeedUrlInput: document.getElementById('newsFeedUrlInput'),
+    saveNewsUrlBtn: document.getElementById('saveNewsUrlBtn'),
+    copyPushCurlBtn: document.getElementById('copyPushCurlBtn'),
+    newsPushSnippet: document.getElementById('newsPushSnippet'),
+    manualNewsTitleInput: document.getElementById('manualNewsTitleInput'),
+    manualNewsUrlInput: document.getElementById('manualNewsUrlInput'),
+    addManualNewsBtn: document.getElementById('addManualNewsBtn'),
+    newsFilterTabs: document.getElementById('newsFilterTabs'),
+    markAllReadBtn: document.getElementById('markAllReadBtn'),
+    newsList: document.getElementById('newsList'),
+
+    // Shortcuts modal
+    shortcutsModalBackdrop: document.getElementById('shortcutsModalBackdrop'),
+    closeShortcutsBtn: document.getElementById('closeShortcutsBtn'),
+
+    toast: document.getElementById('toast')
+  };
+
+  function updateUndoBtn() {
+    els.undoBtn.disabled = undoStack.length === 0;
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    els.toast.textContent = msg;
+    els.toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => els.toast.classList.remove('show'), 2600);
+  }
+
+  async function copyText(text, successMsg) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+      showToast(successMsg);
+    } catch {
+      showToast('复制失败，请手动复制');
+    }
+  }
+
+  // Theme
+  function applyTheme() {
+    document.documentElement.setAttribute('data-theme', state.theme);
+    els.themeIcon.innerHTML =
+      state.theme === 'dark'
+        ? '<circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>'
+        : '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>';
+  }
+
+  function toggleTheme() {
+    state.theme = state.theme === 'dark' ? 'light' : 'dark';
+    saveState();
+    applyTheme();
+  }
+
+  function renderDate() {
+    const now = new Date();
+    const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+    els.todayDate.textContent = `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日 · ${weekdays[now.getDay()]}`;
+  }
+
+  // Multi-board Tabs
+  function renderBoardTabs() {
+    els.boardTabs.innerHTML = '';
+    state.boards.forEach(b => {
+      const btn = document.createElement('button');
+      btn.className = `board-tab ${b.id === state.activeBoardId ? 'active' : ''}`;
+      btn.textContent = b.name;
+      btn.onclick = () => {
+        state.activeBoardId = b.id;
+        ui.tag = 'all';
+        saveState();
+        render();
+      };
+
+      if (state.boards.length > 1) {
+        const del = document.createElement('span');
+        del.className = 'board-tab-del';
+        del.innerHTML = '&times;';
+        del.title = `删除看板「${b.name}」`;
+        del.onclick = e => {
+          e.stopPropagation();
+          const count = state.tasks.filter(t => t.boardId === b.id).length;
+          if (confirm(`确定删除看板「${b.name}」吗？${count ? `（其中 ${count} 条任务也会被删除）` : ''}`)) {
+            pushUndoSnapshot();
+            state.boards = state.boards.filter(item => item.id !== b.id);
+            state.tasks = state.tasks.filter(t => t.boardId !== b.id);
+            if (state.activeBoardId === b.id) state.activeBoardId = state.boards[0].id;
+            saveState();
+            render();
+            showToast(`已删除看板「${b.name}」`);
+          }
+        };
+        btn.appendChild(del);
+      }
+
+      els.boardTabs.appendChild(btn);
+    });
+
+    const addBtn = document.createElement('button');
+    addBtn.className = 'board-tab board-tab-add';
+    addBtn.textContent = '+';
+    addBtn.title = '新建看板';
+    addBtn.onclick = () => {
+      const name = prompt('输入新看板名称（如：副业、项目A）：');
+      if (!name || !name.trim()) return;
+      pushUndoSnapshot();
+      const id = createId('b');
+      state.boards.push({ id, name: name.trim().slice(0, 12) });
+      state.activeBoardId = id;
+      saveState();
+      render();
+      showToast(`已创建看板「${name.trim()}」`);
+    };
+    els.boardTabs.appendChild(addBtn);
+  }
+
+  function currentBoardTasks() {
+    return state.tasks.filter(t => t.boardId === state.activeBoardId);
+  }
+
+  function boardNameById(id) {
+    const b = state.boards.find(x => x.id === id);
+    return b ? b.name : '默认';
+  }
+
+  // Completed items query (Done + Archive)
+  function getAllCompletedTasks(includeAllBoards = true) {
+    const doneTasks = state.tasks.filter(t => t.column === 'done');
+    const combined = [...doneTasks, ...state.archive];
+    const filtered = includeAllBoards ? combined : combined.filter(t => t.boardId === state.activeBoardId);
+    return filtered.sort((a, b) => (b.completedAt || b.createdAt || 0) - (a.completedAt || a.createdAt || 0));
+  }
+
+  function buildCompletedMarkdown(scope = 'year', includeAllBoards = true) {
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const todayStr = todayISO();
+    const weekAgo = new Date();
+    weekAgo.setDate(now.getDate() - 6);
+    const weekAgoStr = toISODate(weekAgo);
+
+    const completed = getAllCompletedTasks(includeAllBoards).filter(t => {
+      const dt = toISODate(t.completedAt || t.createdAt || Date.now());
+      if (scope === 'today') return dt === todayStr;
+      if (scope === 'week') return dt >= weekAgoStr && dt <= todayStr;
+      return dt.startsWith(String(currentYear));
+    });
+
+    if (scope === 'today') {
+      const doing = state.tasks.filter(
+        t => (includeAllBoards || t.boardId === state.activeBoardId) && (t.column === 'doing' || t.column === 'today')
+      );
+      const lines = [
+        `## 工作日报 (${todayStr})`,
+        `> 今日完成 ${completed.length} 项 · 累计专注 ${state.focusMinutesToday} 分钟`,
+        '',
+        '### 今日已完成'
+      ];
+      if (completed.length === 0) {
+        lines.push('- （暂无已完成项）');
+      } else {
+        completed.forEach(t => {
+          const tags = t.tags && t.tags.length ? ` [${t.tags.join('/')}]` : '';
+          const pomo = t.pomodoros ? ` (🍅${t.pomodoros})` : '';
+          lines.push(`- [x] ${t.title}${tags}${pomo}`);
+        });
+      }
+      lines.push('', '### 进行中 / 明日计划');
+      if (doing.length === 0) {
+        lines.push('- （暂无待推进项）');
+      } else {
+        doing.slice(0, 8).forEach(t => {
+          lines.push(`- [ ] ${t.title}`);
+        });
+      }
+      return lines.join('\n');
+    }
+
+    const title =
+      scope === 'week'
+        ? `## 本周完成汇总 (${weekAgoStr} ~ ${todayStr})`
+        : `## ${currentYear} 年已完成事项汇总 (共 ${completed.length} 项)`;
+
+    const lines = [title, ''];
+    if (completed.length === 0) {
+      lines.push('- 暂无已完成记录');
+      return lines.join('\n');
+    }
+
+    // Group by date
+    const groups = new Map();
+    completed.forEach(t => {
+      const dt = toISODate(t.completedAt || t.createdAt || Date.now());
+      if (!groups.has(dt)) groups.set(dt, []);
+      groups.get(dt).push(t);
+    });
+
+    groups.forEach((items, dt) => {
+      lines.push(`### ${dt}`);
+      items.forEach(t => {
+        const boardTag = includeAllBoards ? `[${boardNameById(t.boardId)}] ` : '';
+        const tags = t.tags && t.tags.length ? ` #${t.tags.join(' #')}` : '';
+        const pomo = t.pomodoros ? ` (🍅${t.pomodoros})` : '';
+        lines.push(`- [x] ${boardTag}${t.title}${tags}${pomo}`);
+      });
+      lines.push('');
+    });
+
+    return lines.join('\n').trim();
+  }
+
+  // Stats
+  function renderStats() {
+    const todayStr = todayISO();
+    const doneToday = getAllCompletedTasks(false).filter(
+      t => toISODate(t.completedAt || t.createdAt || Date.now()) === todayStr
+    ).length;
+
+    const doingCount = currentBoardTasks().filter(t => t.column === 'doing').length;
+
+    els.statDone.textContent = doneToday;
+    els.statWip.textContent = `${doingCount}/${state.wipLimit}`;
+    els.statWipPill.classList.toggle('wip-over', doingCount > state.wipLimit);
+    els.statFocus.textContent = `${state.focusMinutesToday}m`;
+    els.wipLimitInput.value = state.wipLimit;
+  }
+
+  function renderTagFilters() {
+    const tagSet = new Set();
+    currentBoardTasks().forEach(t => (t.tags || []).forEach(tag => tagSet.add(tag)));
+    const tags = Array.from(tagSet);
+
+    if (ui.tag !== 'all' && !tagSet.has(ui.tag)) ui.tag = 'all';
+
+    els.tagFilters.innerHTML = '';
+    if (tags.length === 0) return;
+
+    const allBtn = document.createElement('button');
+    allBtn.className = `chip ${ui.tag === 'all' ? 'active' : ''}`;
+    allBtn.textContent = '全部标签';
+    allBtn.onclick = () => {
+      ui.tag = 'all';
+      renderWorkspace();
+      renderTagFilters();
+    };
+    els.tagFilters.appendChild(allBtn);
+
+    tags.slice(0, 7).forEach(tag => {
+      const btn = document.createElement('button');
+      btn.className = `chip ${ui.tag === tag ? 'active' : ''}`;
+      btn.textContent = `#${tag}`;
+      btn.onclick = () => {
+        ui.tag = ui.tag === tag ? 'all' : tag;
+        renderWorkspace();
+        renderTagFilters();
+      };
+      els.tagFilters.appendChild(btn);
+    });
+  }
+
+  function matchesFilter(task) {
+    if (ui.priority === 'mit' && !task.mit) return false;
+    if (ui.priority !== 'all' && ui.priority !== 'mit' && task.priority !== ui.priority) return false;
+    if (ui.tag !== 'all' && !(task.tags || []).includes(ui.tag)) return false;
+    if (ui.search) {
+      const q = ui.search.toLowerCase();
+      const hay = `${task.title} ${task.desc || ''} ${(task.tags || []).join(' ')}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  }
+
+  function formatDue(dueStr, isDone) {
+    if (!dueStr) return null;
+    const today = todayISO();
+    const tomorrow = todayISO(1);
+    if (dueStr < today && !isDone) return { text: `逾期 ${dueStr.slice(5)}`, cls: 'due-overdue' };
+    if (dueStr === today) return { text: '今天', cls: isDone ? '' : 'due-today' };
+    if (dueStr === tomorrow) return { text: '明天', cls: '' };
+    return { text: dueStr.slice(5), cls: '' };
+  }
+
+  // Sort column helper
+  function sortColumnTasks(colId) {
+    pushUndoSnapshot();
+    const otherTasks = state.tasks.filter(t => !(t.boardId === state.activeBoardId && t.column === colId));
+    const colTasks = state.tasks.filter(t => t.boardId === state.activeBoardId && t.column === colId);
+
+    colTasks.sort((a, b) => {
+      if (a.mit !== b.mit) return a.mit ? -1 : 1;
+      const pa = PRIORITY_ORDER[a.priority] ?? 2;
+      const pb = PRIORITY_ORDER[b.priority] ?? 2;
+      if (pa !== pb) return pa - pb;
+      if (a.due && b.due) return a.due.localeCompare(b.due);
+      if (a.due) return -1;
+      if (b.due) return 1;
+      return (b.createdAt || 0) - (a.createdAt || 0);
+    });
+
+    state.tasks = [...colTasks, ...otherTasks];
+    saveState();
+    render();
+    showToast('已按 MIT → 优先级 → 截止日排序');
+  }
+
+  // Archive all done tasks in current board
+  function archiveDoneTasks() {
+    const doneTasks = currentBoardTasks().filter(t => t.column === 'done');
+    if (doneTasks.length === 0) return;
+    pushUndoSnapshot();
+    doneTasks.forEach(t => {
+      if (!t.completedAt) t.completedAt = Date.now();
+    });
+    state.archive.unshift(...doneTasks);
+    state.tasks = state.tasks.filter(t => !(t.boardId === state.activeBoardId && t.column === 'done'));
+    saveState();
+    render();
+    showToast(`已归档 ${doneTasks.length} 条已完成任务`);
+  }
+
+  function renderWorkspace() {
+    els.board.hidden = ui.view !== 'kanban';
+    els.matrix.hidden = ui.view !== 'matrix';
+    if (ui.view === 'kanban') renderBoard();
+    else renderMatrix();
+  }
+
+  // Render Kanban Board
+  function renderBoard() {
+    els.board.innerHTML = '';
+    const boardTasks = currentBoardTasks();
+
+    COLUMNS.forEach(col => {
+      const allColTasks = boardTasks.filter(t => t.column === col.id);
+      // Keep MIT pinned visually on top while preserving relative order
+      const visibleTasks = allColTasks.filter(matchesFilter).sort((a, b) => (b.mit ? 1 : 0) - (a.mit ? 1 : 0));
+      const isWipExceeded = col.id === 'doing' && allColTasks.length > state.wipLimit;
+
+      const colEl = document.createElement('section');
+      colEl.className = `column ${isWipExceeded ? 'wip-exceeded' : ''}`;
+      colEl.dataset.column = col.id;
+
+      const header = document.createElement('div');
+      header.className = 'column-header';
+      header.innerHTML = `
+        <div class="column-title-wrap">
+          <span class="col-accent" style="background:${col.color}"></span>
+          <h2 class="column-title">${col.title}</h2>
+          <span class="column-count">${
+            col.id === 'doing' ? `${allColTasks.length}/${state.wipLimit}` : allColTasks.length
+          }</span>
+        </div>
+        <div class="column-actions"></div>
+      `;
+
+      const actionsEl = header.querySelector('.column-actions');
+
+      if (col.id === 'done') {
+        // Copy this year's completed items (for daily/yearly report)
+        const copyYearBtn = document.createElement('button');
+        copyYearBtn.className = 'col-action-btn copy-btn';
+        copyYearBtn.title = '一键复制今年所有已完成项（含归档，Markdown 格式）';
+        copyYearBtn.textContent = '复制今年';
+        copyYearBtn.onclick = () => {
+          const md = buildCompletedMarkdown('year', true);
+          copyText(md, '已复制今年所有已完成项！');
+        };
+        actionsEl.appendChild(copyYearBtn);
+
+        const copyTodayBtn = document.createElement('button');
+        copyTodayBtn.className = 'col-action-btn';
+        copyTodayBtn.title = '一键复制今日日报（Markdown 格式）';
+        copyTodayBtn.textContent = '复制今日';
+        copyTodayBtn.onclick = () => {
+          const md = buildCompletedMarkdown('today', true);
+          copyText(md, '已复制今日日报！');
+        };
+        actionsEl.appendChild(copyTodayBtn);
+
+        if (allColTasks.length > 0) {
+          const archBtn = document.createElement('button');
+          archBtn.className = 'col-action-btn';
+          archBtn.title = '将已完成任务移入归档库';
+          archBtn.textContent = '归档';
+          archBtn.onclick = archiveDoneTasks;
+          actionsEl.appendChild(archBtn);
+        }
+      } else if (allColTasks.length > 1) {
+        const sortBtn = document.createElement('button');
+        sortBtn.className = 'col-action-btn';
+        sortBtn.title = '按 MIT / 优先级 / 截止日一键排序';
+        sortBtn.textContent = '⇅';
+        sortBtn.onclick = () => sortColumnTasks(col.id);
+        actionsEl.appendChild(sortBtn);
+      }
+
+      const addColBtn = document.createElement('button');
+      addColBtn.className = 'col-action-btn';
+      addColBtn.title = '在此列新建任务';
+      addColBtn.textContent = '+';
+      addColBtn.onclick = () => openTaskModal(null, col.id);
+      actionsEl.appendChild(addColBtn);
+
+      colEl.appendChild(header);
+
+      // Quick add
+      const quickAdd = document.createElement('div');
+      quickAdd.className = 'quick-add';
+      const quickInput = document.createElement('input');
+      quickInput.type = 'text';
+      quickInput.className = 'quick-add-input';
+      quickInput.placeholder = col.placeholder;
+      quickInput.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && quickInput.value.trim()) {
+          addQuickTask(quickInput.value.trim(), col.id);
+          quickInput.value = '';
+        }
+      });
+      quickAdd.appendChild(quickInput);
+      colEl.appendChild(quickAdd);
+
+      // Body
+      const body = document.createElement('div');
+      body.className = 'column-body';
+
+      if (visibleTasks.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'empty-state';
+        empty.textContent = allColTasks.length === 0 ? '暂无任务，拖拽或快速添加' : '无匹配筛选条件的任务';
+        body.appendChild(empty);
+      } else {
+        visibleTasks.forEach(task => body.appendChild(createCardElement(task)));
+      }
+
+      colEl.addEventListener('dragover', e => {
+        e.preventDefault();
+        colEl.classList.add('drag-over');
+      });
+      colEl.addEventListener('dragleave', e => {
+        if (!colEl.contains(e.relatedTarget)) colEl.classList.remove('drag-over');
+      });
+      colEl.addEventListener('drop', e => {
+        e.preventDefault();
+        colEl.classList.remove('drag-over');
+        const taskId = e.dataTransfer.getData('text/plain') || ui.draggingId;
+        if (!taskId) return;
+        moveTask(taskId, col.id);
+      });
+
+      colEl.appendChild(body);
+      els.board.appendChild(colEl);
+    });
+  }
+
+  // Render Eisenhower Matrix View
+  function renderMatrix() {
+    els.matrix.innerHTML = '';
+    const activeTasks = currentBoardTasks().filter(t => t.column !== 'done' && matchesFilter(t));
+
+    QUADRANTS.forEach(q => {
+      const qTasks = activeTasks.filter(t => t.priority === q.id).sort((a, b) => (b.mit ? 1 : 0) - (a.mit ? 1 : 0));
+
+      const qEl = document.createElement('section');
+      qEl.className = 'quadrant';
+
+      const header = document.createElement('div');
+      header.className = 'column-header';
+      header.innerHTML = `
+        <div class="column-title-wrap">
+          <span class="col-accent" style="background:${q.color}"></span>
+          <h2 class="column-title">${q.title}</h2>
+          <span class="quadrant-sub">${q.sub}</span>
+          <span class="column-count">${qTasks.length}</span>
+        </div>
+        <div class="column-actions"></div>
+      `;
+
+      const addBtn = document.createElement('button');
+      addBtn.className = 'col-action-btn';
+      addBtn.textContent = '+';
+      addBtn.title = `在 ${q.title} 新建任务`;
+      addBtn.onclick = () => openTaskModal(null, 'today', q.id);
+      header.querySelector('.column-actions').appendChild(addBtn);
+
+      qEl.appendChild(header);
+
+      const body = document.createElement('div');
+      body.className = 'column-body';
+      if (qTasks.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'empty-state';
+        empty.textContent = '拖拽卡片到此象限以调整优先级';
+        body.appendChild(empty);
+      } else {
+        qTasks.forEach(task => body.appendChild(createCardElement(task, true)));
+      }
+
+      qEl.addEventListener('dragover', e => {
+        e.preventDefault();
+        qEl.classList.add('drag-over');
+      });
+      qEl.addEventListener('dragleave', e => {
+        if (!qEl.contains(e.relatedTarget)) qEl.classList.remove('drag-over');
+      });
+      qEl.addEventListener('drop', e => {
+        e.preventDefault();
+        qEl.classList.remove('drag-over');
+        const taskId = e.dataTransfer.getData('text/plain') || ui.draggingId;
+        if (!taskId) return;
+        setTaskPriority(taskId, q.id);
+      });
+
+      qEl.appendChild(body);
+      els.matrix.appendChild(qEl);
+    });
+  }
+
+  function createCardElement(task, inMatrix = false) {
+    const card = document.createElement('article');
+    card.className = `card ${task.priority} ${task.column === 'done' ? 'is-done' : ''} ${
+      task.mit ? 'is-mit' : ''
+    } ${timer.taskId === task.id ? 'focusing' : ''}`;
+    card.draggable = true;
+    card.dataset.id = task.id;
+
+    card.addEventListener('dragstart', e => {
+      ui.draggingId = task.id;
+      card.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', task.id);
+    });
+
+    card.addEventListener('dragend', () => {
+      ui.draggingId = null;
+      card.classList.remove('dragging');
+      document.querySelectorAll('.drag-over').forEach(c => c.classList.remove('drag-over'));
+    });
+
+    if (!inMatrix) {
+      card.addEventListener('dragover', e => e.preventDefault());
+      card.addEventListener('drop', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        const draggedId = e.dataTransfer.getData('text/plain') || ui.draggingId;
+        if (!draggedId || draggedId === task.id) return;
+        moveTask(draggedId, task.column, task.id);
+      });
+    }
+
+    // Top
+    const top = document.createElement('div');
+    top.className = 'card-top';
+
+    const title = document.createElement('div');
+    title.className = 'card-title';
+    title.textContent = task.title;
+
+    const quickBtns = document.createElement('div');
+    quickBtns.className = 'card-quick-btns';
+
+    // MIT Star toggle
+    const starBtn = document.createElement('button');
+    starBtn.className = `card-mini-btn ${task.mit ? 'star-active' : ''}`;
+    starBtn.title = task.mit ? '取消 MIT 置顶' : '标星为今日 MIT';
+    starBtn.textContent = task.mit ? '★' : '☆';
+    starBtn.onclick = e => {
+      e.stopPropagation();
+      toggleMit(task.id);
+    };
+    quickBtns.appendChild(starBtn);
+
+    // Focus button
+    const focusBtn = document.createElement('button');
+    focusBtn.className = 'card-mini-btn';
+    focusBtn.title = '以此任务开始番茄专注';
+    focusBtn.textContent = '▶';
+    focusBtn.onclick = e => {
+      e.stopPropagation();
+      startFocusForTask(task);
+    };
+    quickBtns.appendChild(focusBtn);
+
+    // Quick done toggle
+    const doneBtn = document.createElement('button');
+    doneBtn.className = 'card-mini-btn';
+    doneBtn.title = task.column === 'done' ? '移回今日聚焦' : '标记为已完成';
+    doneBtn.textContent = task.column === 'done' ? '↩' : '✓';
+    doneBtn.onclick = e => {
+      e.stopPropagation();
+      moveTask(task.id, task.column === 'done' ? 'today' : 'done');
+    };
+    quickBtns.appendChild(doneBtn);
+
+    top.appendChild(title);
+    top.appendChild(quickBtns);
+    card.appendChild(top);
+
+    if (task.desc) {
+      const desc = document.createElement('div');
+      desc.className = 'card-desc';
+      desc.textContent = task.desc;
+      card.appendChild(desc);
+    }
+
+    if (task.subtasks && task.subtasks.length > 0) {
+      const doneCount = task.subtasks.filter(s => s.done).length;
+      const pct = Math.round((doneCount / task.subtasks.length) * 100);
+      const prog = document.createElement('div');
+      prog.className = 'card-progress';
+      prog.innerHTML = `
+        <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
+        <span>${doneCount}/${task.subtasks.length}</span>
+      `;
+      card.appendChild(prog);
+    }
+
+    // Meta
+    const meta = document.createElement('div');
+    meta.className = 'card-meta';
+
+    if (task.mit) {
+      const mitEl = document.createElement('span');
+      mitEl.className = 'badge mit';
+      mitEl.textContent = '★ MIT';
+      meta.appendChild(mitEl);
+    }
+
+    const prio = document.createElement('span');
+    prio.className = `badge ${task.priority}`;
+    prio.textContent = PRIORITY_LABELS[task.priority] || '中';
+    meta.appendChild(prio);
+
+    if (inMatrix) {
+      const colInfo = COLUMNS.find(c => c.id === task.column);
+      if (colInfo) {
+        const colBadge = document.createElement('span');
+        colBadge.className = 'badge';
+        colBadge.textContent = colInfo.title;
+        meta.appendChild(colBadge);
+      }
+    }
+
+    const dueInfo = formatDue(task.due, task.column === 'done');
+    if (dueInfo) {
+      const dueEl = document.createElement('span');
+      dueEl.className = `badge ${dueInfo.cls}`;
+      dueEl.textContent = dueInfo.text;
+      meta.appendChild(dueEl);
+    }
+
+    if (task.recurrence && task.recurrence !== 'none') {
+      const recEl = document.createElement('span');
+      recEl.className = 'badge recur';
+      recEl.textContent = `🔁 ${RECURRENCE_LABELS[task.recurrence]}`;
+      meta.appendChild(recEl);
+    }
+
+    if (task.pomodoros > 0 || task.estPomodoros > 0) {
+      const pomoEl = document.createElement('span');
+      pomoEl.className = 'badge pomo';
+      pomoEl.textContent = task.estPomodoros > 0 ? `🍅 ${task.pomodoros}/${task.estPomodoros}` : `🍅 ${task.pomodoros}`;
+      meta.appendChild(pomoEl);
+    }
+
+    (task.tags || []).forEach(tag => {
+      const tagEl = document.createElement('span');
+      tagEl.className = 'badge';
+      tagEl.textContent = `#${tag}`;
+      meta.appendChild(tagEl);
+    });
+
+    card.appendChild(meta);
+    card.addEventListener('click', () => openTaskModal(task));
+
+    return card;
+  }
+
+  // Task operations
+  function addQuickTask(title, column) {
+    pushUndoSnapshot();
+    const newTask = {
+      id: createId(),
+      boardId: state.activeBoardId,
+      title,
+      desc: '',
+      column,
+      priority: column === 'today' || column === 'doing' ? 'p1' : 'p2',
+      mit: false,
+      due: column === 'today' ? todayISO() : '',
+      recurrence: 'none',
+      tags: [],
+      subtasks: [],
+      pomodoros: 0,
+      estPomodoros: 0,
+      createdAt: Date.now(),
+      completedAt: column === 'done' ? Date.now() : null
+    };
+    state.tasks.unshift(newTask);
+    saveState();
+    render();
+    if (column === 'doing') checkWipWarning();
+  }
+
+  function toggleMit(taskId) {
+    const task = state.tasks.find(t => t.id === taskId);
+    if (!task) return;
+    pushUndoSnapshot();
+    task.mit = !task.mit;
+    saveState();
+    render();
+    if (task.mit) {
+      const mitCount = currentBoardTasks().filter(t => t.mit && t.column !== 'done').length;
+      if (mitCount > 3) showToast(`当前已有 ${mitCount} 个 MIT，建议每日聚焦不超过 3 件`);
+    }
+  }
+
+  function setTaskPriority(taskId, priority) {
+    const task = state.tasks.find(t => t.id === taskId);
+    if (!task || task.priority === priority) return;
+    pushUndoSnapshot();
+    task.priority = priority;
+    saveState();
+    render();
+  }
+
+  function spawnRecurringNext(completedTask) {
+    if (!completedTask.recurrence || completedTask.recurrence === 'none') return;
+    const nextDue = nextRecurrenceDate(completedTask.due || todayISO(), completedTask.recurrence);
+    const nextTask = {
+      ...completedTask,
+      id: createId(),
+      column: completedTask.recurrence === 'daily' ? 'today' : 'backlog',
+      due: nextDue,
+      mit: false,
+      pomodoros: 0,
+      subtasks: (completedTask.subtasks || []).map(s => ({ ...s, id: createId('s'), done: false })),
+      createdAt: Date.now(),
+      completedAt: null
+    };
+    state.tasks.unshift(nextTask);
+    showToast(`周期任务已生成下一次 (${nextDue})`);
+  }
+
+  function moveTask(taskId, targetColumn, beforeTaskId = null) {
+    const idx = state.tasks.findIndex(t => t.id === taskId);
+    if (idx === -1) return;
+    pushUndoSnapshot();
+    const [task] = state.tasks.splice(idx, 1);
+    const prevCol = task.column;
+    task.column = targetColumn;
+
+    if (targetColumn === 'done' && prevCol !== 'done') {
+      task.completedAt = Date.now();
+      task.mit = false;
+      spawnRecurringNext(task);
+    } else if (targetColumn !== 'done') {
+      task.completedAt = null;
+    }
+
+    if (beforeTaskId) {
+      const targetIdx = state.tasks.findIndex(t => t.id === beforeTaskId);
+      if (targetIdx !== -1) state.tasks.splice(targetIdx, 0, task);
+      else state.tasks.unshift(task);
+    } else {
+      state.tasks.unshift(task);
+    }
+
+    saveState();
+    render();
+    if (targetColumn === 'doing' && prevCol !== 'doing') checkWipWarning();
+  }
+
+  function checkWipWarning() {
+    const doingCount = currentBoardTasks().filter(t => t.column === 'doing').length;
+    if (doingCount > state.wipLimit) {
+      showToast(`进行中任务 (${doingCount}) 已超出 WIP 上限 (${state.wipLimit})，建议先收敛`);
+    }
+  }
+
+  // Task Modal
+  function openTaskModal(task = null, defaultColumn = 'today', defaultPriority = 'p2') {
+    if (task) {
+      els.modalTitle.textContent = '编辑任务';
+      els.taskIdInput.value = task.id;
+      els.taskTitleInput.value = task.title;
+      els.taskMitInput.checked = Boolean(task.mit);
+      els.taskColumnInput.value = task.column;
+      els.taskPriorityInput.value = task.priority;
+      els.taskDueInput.value = task.due || '';
+      els.taskRecurrenceInput.value = task.recurrence || 'none';
+      els.taskEstPomoInput.value = task.estPomodoros || 0;
+      els.taskTagsInput.value = (task.tags || []).join(', ');
+      els.taskDescInput.value = task.desc || '';
+      els.deleteTaskBtn.hidden = false;
+      ui.editingSubtasks = (task.subtasks || []).map(s => ({ ...s }));
+    } else {
+      els.modalTitle.textContent = '新建任务';
+      els.taskIdInput.value = '';
+      els.taskTitleInput.value = '';
+      els.taskMitInput.checked = false;
+      els.taskColumnInput.value = defaultColumn;
+      els.taskPriorityInput.value = defaultPriority;
+      els.taskDueInput.value = defaultColumn === 'today' ? todayISO() : '';
+      els.taskRecurrenceInput.value = 'none';
+      els.taskEstPomoInput.value = 0;
+      els.taskTagsInput.value = '';
+      els.taskDescInput.value = '';
+      els.deleteTaskBtn.hidden = true;
+      ui.editingSubtasks = [];
+    }
+
+    renderSubtasksEditor();
+    els.taskModalBackdrop.hidden = false;
+    setTimeout(() => els.taskTitleInput.focus(), 30);
+  }
+
+  function closeTaskModal() {
+    els.taskModalBackdrop.hidden = true;
+  }
+
+  function renderSubtasksEditor() {
+    els.subtasksList.innerHTML = '';
+    ui.editingSubtasks.forEach((st, index) => {
+      const row = document.createElement('div');
+      row.className = `subtask-item ${st.done ? 'done' : ''}`;
+
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = st.done;
+      cb.onchange = () => {
+        ui.editingSubtasks[index].done = cb.checked;
+        renderSubtasksEditor();
+      };
+
+      const span = document.createElement('span');
+      span.textContent = st.text;
+
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'subtask-del';
+      del.innerHTML = '&times;';
+      del.onclick = () => {
+        ui.editingSubtasks.splice(index, 1);
+        renderSubtasksEditor();
+      };
+
+      row.appendChild(cb);
+      row.appendChild(span);
+      row.appendChild(del);
+      els.subtasksList.appendChild(row);
+    });
+  }
+
+  function addSubtaskFromInput() {
+    const text = els.newSubtaskInput.value.trim();
+    if (!text) return;
+    ui.editingSubtasks.push({ id: createId('s'), text, done: false });
+    els.newSubtaskInput.value = '';
+    renderSubtasksEditor();
+    els.newSubtaskInput.focus();
+  }
+
+  els.addSubtaskBtn.addEventListener('click', addSubtaskFromInput);
+  els.newSubtaskInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addSubtaskFromInput();
+    }
+  });
+
+  document.querySelectorAll('.tag-pick').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const tag = btn.dataset.tag;
+      const existing = els.taskTagsInput.value
+        .split(/[,，]/)
+        .map(s => s.trim())
+        .filter(Boolean);
+      if (!existing.includes(tag)) {
+        existing.push(tag);
+        els.taskTagsInput.value = existing.join(', ');
+      }
+    });
+  });
+
+  els.taskForm.addEventListener('submit', e => {
+    e.preventDefault();
+    const title = els.taskTitleInput.value.trim();
+    if (!title) return;
+
+    pushUndoSnapshot();
+    const id = els.taskIdInput.value;
+    const tags = els.taskTagsInput.value
+      .split(/[,，]/)
+      .map(s => s.trim())
+      .filter(Boolean);
+
+    const payload = {
+      title,
+      mit: els.taskMitInput.checked,
+      column: els.taskColumnInput.value,
+      priority: els.taskPriorityInput.value,
+      due: els.taskDueInput.value,
+      recurrence: els.taskRecurrenceInput.value,
+      estPomodoros: Math.max(0, Number(els.taskEstPomoInput.value) || 0),
+      tags: Array.from(new Set(tags)),
+      desc: els.taskDescInput.value.trim(),
+      subtasks: ui.editingSubtasks
+    };
+
+    if (id) {
+      const task = state.tasks.find(t => t.id === id);
+      if (task) {
+        const wasDone = task.column === 'done';
+        Object.assign(task, payload);
+        if (task.column === 'done' && !wasDone) {
+          task.completedAt = Date.now();
+          spawnRecurringNext(task);
+        }
+        if (task.column !== 'done') task.completedAt = null;
+      }
+      showToast('任务已更新');
+    } else {
+      state.tasks.unshift({
+        id: createId(),
+        boardId: state.activeBoardId,
+        ...payload,
+        pomodoros: 0,
+        createdAt: Date.now(),
+        completedAt: payload.column === 'done' ? Date.now() : null
+      });
+      showToast('已创建新任务');
+    }
+
+    saveState();
+    closeTaskModal();
+    render();
+    if (payload.column === 'doing') checkWipWarning();
+  });
+
+  els.deleteTaskBtn.addEventListener('click', () => {
+    const id = els.taskIdInput.value;
+    if (!id) return;
+    if (confirm('确定删除这条任务吗？（可用 Cmd/Ctrl+Z 撤销）')) {
+      pushUndoSnapshot();
+      state.tasks = state.tasks.filter(t => t.id !== id);
+      if (timer.taskId === id) {
+        timer.taskId = null;
+        els.focusTaskName.textContent = '选择卡片开始专注';
+      }
+      saveState();
+      closeTaskModal();
+      render();
+      showToast('任务已删除');
+    }
+  });
+
+  els.closeTaskModalBtn.addEventListener('click', closeTaskModal);
+  els.cancelTaskBtn.addEventListener('click', closeTaskModal);
+  els.taskModalBackdrop.addEventListener('click', e => {
+    if (e.target === els.taskModalBackdrop) closeTaskModal();
+  });
+
+  // Focus Timer + Break + Desktop Notification + Zen Mode
+  function notifyDesktop(title, body) {
+    if ('Notification' in window && Notification.permission === 'granted') {
+      new Notification(title, { body });
+    }
+  }
+
+  function requestNotificationPermission() {
+    if ('Notification' in window && Notification.permission === 'default') {
+      Notification.requestPermission().catch(() => {});
+    }
+  }
+
+  function updateClockDisplay() {
+    const m = String(Math.floor(timer.remainingSec / 60)).padStart(2, '0');
+    const s = String(timer.remainingSec % 60).padStart(2, '0');
+    const str = `${m}:${s}`;
+    els.focusClock.textContent = str;
+    els.zenClock.textContent = str;
+
+    const isBreak = timer.mode === 'break';
+    els.focusModeBadge.textContent = isBreak ? '短休' : '专注';
+    els.zenModeLabel.textContent = isBreak ? '短休放松中' : '深度专注中';
+    els.focusBar.classList.toggle('running', timer.running && !isBreak);
+    els.focusBar.classList.toggle('break-mode', isBreak);
+
+    document.title = timer.running ? `[${str}] ${isBreak ? '短休' : '专注'} · FlowBoard` : 'FlowBoard — 高效个人工作看板';
+
+    els.focusToggleBtn.innerHTML = timer.running
+      ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>'
+      : '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>';
+    els.zenToggleBtn.textContent = timer.running ? '暂停' : isBreak ? '开始短休' : '开始专注';
+    els.zenSwitchBreakBtn.textContent = isBreak ? '切回 25m 专注' : '切换 5m 短休';
+  }
+
+  function playBeep() {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      [880, 1174].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, ctx.currentTime + i * 0.22);
+        gain.gain.setValueAtTime(0.14, ctx.currentTime + i * 0.22);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.22 + 0.35);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(ctx.currentTime + i * 0.22);
+        osc.stop(ctx.currentTime + i * 0.22 + 0.35);
+      });
+    } catch {}
+  }
+
+  function completeTimerSession() {
+    pauseTimer();
+    playBeep();
+
+    if (timer.mode === 'focus') {
+      state.focusMinutesToday += timer.durationMin;
+      const task = timer.taskId ? state.tasks.find(t => t.id === timer.taskId) : null;
+      if (task) task.pomodoros = (task.pomodoros || 0) + 1;
+      saveState();
+      notifyDesktop('番茄专注完成！', `已完成 ${timer.durationMin} 分钟专注，休息 5 分钟吧。`);
+      showToast(`专注完成 +${timer.durationMin}m，已自动切到 5m 短休`);
+      // Auto switch to 5m break
+      timer.mode = 'break';
+      timer.durationMin = 5;
+      timer.remainingSec = 5 * 60;
+      els.focusDurationSelect.value = '5';
+    } else {
+      notifyDesktop('短休结束！', '准备进入下一轮专注。');
+      showToast('短休结束，切回 25m 专注');
+      timer.mode = 'focus';
+      timer.durationMin = 25;
+      timer.remainingSec = 25 * 60;
+      els.focusDurationSelect.value = '25';
+    }
+
+    updateClockDisplay();
+    render();
+  }
+
+  function startTimer() {
+    if (timer.running) return;
+    requestNotificationPermission();
+    timer.running = true;
+    updateClockDisplay();
+    timer.intervalId = setInterval(() => {
+      timer.remainingSec -= 1;
+      if (timer.remainingSec <= 0) completeTimerSession();
+      else updateClockDisplay();
+    }, 1000);
+  }
+
+  function pauseTimer() {
+    timer.running = false;
+    clearInterval(timer.intervalId);
+    timer.intervalId = null;
+    updateClockDisplay();
+  }
+
+  function toggleTimer() {
+    if (timer.running) pauseTimer();
+    else startTimer();
+  }
+
+  function resetTimer() {
+    pauseTimer();
+    timer.remainingSec = timer.durationMin * 60;
+    updateClockDisplay();
+  }
+
+  function startFocusForTask(task) {
+    timer.taskId = task.id;
+    timer.mode = 'focus';
+    if (timer.durationMin === 5) {
+      timer.durationMin = 25;
+      els.focusDurationSelect.value = '25';
+    }
+    els.focusTaskName.textContent = task.title;
+    if (task.column === 'backlog' || task.column === 'today') {
+      moveTask(task.id, 'doing');
+    }
+    resetTimer();
+    startTimer();
+    renderWorkspace();
+    showToast(`开始专注：${task.title}`);
+  }
+
+  function renderZenOverlay() {
+    const task = timer.taskId
+      ? state.tasks.find(t => t.id === timer.taskId)
+      : currentBoardTasks().find(t => t.column === 'doing') || currentBoardTasks().find(t => t.column === 'today');
+
+    if (task) {
+      timer.taskId = task.id;
+      els.focusTaskName.textContent = task.title;
+      els.zenTaskTitle.textContent = task.title;
+      els.zenTaskDesc.textContent = task.desc || '';
+      els.zenCompleteTaskBtn.hidden = false;
+
+      els.zenSubtasks.innerHTML = '';
+      (task.subtasks || []).forEach(st => {
+        const row = document.createElement('label');
+        row.className = `subtask-item ${st.done ? 'done' : ''}`;
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = st.done;
+        cb.onchange = () => {
+          st.done = cb.checked;
+          saveState();
+          renderZenOverlay();
+          renderWorkspace();
+        };
+        const span = document.createElement('span');
+        span.textContent = st.text;
+        row.appendChild(cb);
+        row.appendChild(span);
+        els.zenSubtasks.appendChild(row);
+      });
+    } else {
+      els.zenTaskTitle.textContent = '当前没有进行中的任务';
+      els.zenTaskDesc.textContent = '你可以先计时专注，或退出后挑选一张卡片。';
+      els.zenSubtasks.innerHTML = '';
+      els.zenCompleteTaskBtn.hidden = true;
+    }
+    updateClockDisplay();
+  }
+
+  function openZenMode() {
+    renderZenOverlay();
+    els.zenOverlay.hidden = false;
+  }
+
+  function closeZenMode() {
+    els.zenOverlay.hidden = true;
+  }
+
+  els.focusToggleBtn.addEventListener('click', toggleTimer);
+  els.focusResetBtn.addEventListener('click', resetTimer);
+  els.zenModeBtn.addEventListener('click', openZenMode);
+  els.exitZenBtn.addEventListener('click', closeZenMode);
+  els.zenToggleBtn.addEventListener('click', toggleTimer);
+  els.zenSwitchBreakBtn.addEventListener('click', () => {
+    pauseTimer();
+    if (timer.mode === 'focus') {
+      timer.mode = 'break';
+      timer.durationMin = 5;
+      els.focusDurationSelect.value = '5';
+    } else {
+      timer.mode = 'focus';
+      timer.durationMin = 25;
+      els.focusDurationSelect.value = '25';
+    }
+    timer.remainingSec = timer.durationMin * 60;
+    updateClockDisplay();
+  });
+  els.zenCompleteTaskBtn.addEventListener('click', () => {
+    if (!timer.taskId) return;
+    moveTask(timer.taskId, 'done');
+    pauseTimer();
+    closeZenMode();
+    showToast('太棒了！任务已完成 ✓');
+  });
+
+  els.focusDurationSelect.addEventListener('change', () => {
+    const val = Number(els.focusDurationSelect.value) || 25;
+    timer.durationMin = val;
+    timer.mode = val === 5 ? 'break' : 'focus';
+    resetTimer();
+  });
+
+  // Review & Report Modal
+  function renderReviewModal() {
+    const todayStr = todayISO();
+    const currentYear = String(new Date().getFullYear());
+    const allCompleted = getAllCompletedTasks(els.reportAllBoardsCheck.checked);
+    const todayCount = allCompleted.filter(t => toISODate(t.completedAt || t.createdAt) === todayStr).length;
+    const yearCount = allCompleted.filter(t => toISODate(t.completedAt || t.createdAt).startsWith(currentYear)).length;
+
+    els.reviewSummary.innerHTML = `
+      <div class="review-kpi"><div class="review-kpi-label">今日完成</div><div class="review-kpi-value">${todayCount} 项</div></div>
+      <div class="review-kpi"><div class="review-kpi-label">${currentYear} 年累计完成</div><div class="review-kpi-value">${yearCount} 项</div></div>
+      <div class="review-kpi"><div class="review-kpi-label">今日专注时长</div><div class="review-kpi-value">${state.focusMinutesToday}m</div></div>
+    `;
+
+    els.reportOutput.value = buildCompletedMarkdown(ui.reportScope, els.reportAllBoardsCheck.checked);
+  }
+
+  function openReviewModal(scope = 'today') {
+    ui.reportScope = scope;
+    els.reportScopeTabs.querySelectorAll('.seg-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.scope === scope);
+    });
+    renderReviewModal();
+    els.reviewModalBackdrop.hidden = false;
+  }
+
+  els.reviewBtn.addEventListener('click', () => openReviewModal('today'));
+  els.closeReviewBtn.addEventListener('click', () => (els.reviewModalBackdrop.hidden = true));
+  els.reviewModalBackdrop.addEventListener('click', e => {
+    if (e.target === els.reviewModalBackdrop) els.reviewModalBackdrop.hidden = true;
+  });
+
+  els.reportScopeTabs.addEventListener('click', e => {
+    const btn = e.target.closest('.seg-btn');
+    if (!btn) return;
+    ui.reportScope = btn.dataset.scope;
+    els.reportScopeTabs.querySelectorAll('.seg-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    renderReviewModal();
+  });
+
+  els.reportAllBoardsCheck.addEventListener('change', renderReviewModal);
+
+  els.copyReportBtn.addEventListener('click', () => {
+    copyText(els.reportOutput.value, '已复制 Markdown 报告！');
+  });
+
+  els.rolloverBtn.addEventListener('click', () => {
+    const today = todayISO();
+    const tomorrow = todayISO(1);
+    let moved = 0;
+    pushUndoSnapshot();
+    state.tasks.forEach(t => {
+      if (t.column !== 'done' && t.due && t.due <= today) {
+        t.due = tomorrow;
+        moved++;
+      }
+    });
+    if (moved === 0) {
+      undoStack.pop();
+      updateUndoBtn();
+      showToast('没有需要顺延的逾期或今日任务');
+    } else {
+      saveState();
+      render();
+      renderReviewModal();
+      showToast(`已将 ${moved} 条未完成任务顺延到明天 (${tomorrow})`);
+    }
+  });
+
+  // Archive Modal
+  function renderArchiveModal() {
+    const q = els.archiveSearchInput.value.trim().toLowerCase();
+    const items = state.archive
+      .filter(t => !q || `${t.title} ${(t.tags || []).join(' ')}`.toLowerCase().includes(q))
+      .sort((a, b) => (b.completedAt || 0) - (a.completedAt || 0));
+
+    els.archiveList.innerHTML = '';
+    if (items.length === 0) {
+      els.archiveList.innerHTML = '<div class="empty-state">归档库暂无记录（点击「已完成」列的「归档」即可收纳入库）</div>';
+      return;
+    }
+
+    const groups = new Map();
+    items.forEach(t => {
+      const dt = toISODate(t.completedAt || t.createdAt || Date.now());
+      if (!groups.has(dt)) groups.set(dt, []);
+      groups.get(dt).push(t);
+    });
+
+    groups.forEach((list, dt) => {
+      const titleEl = document.createElement('div');
+      titleEl.className = 'archive-group-title';
+      titleEl.textContent = `${dt} (${list.length} 项)`;
+      els.archiveList.appendChild(titleEl);
+
+      list.forEach(t => {
+        const row = document.createElement('div');
+        row.className = 'archive-item';
+        row.innerHTML = `
+          <div class="archive-item-main">
+            <div class="archive-item-title">${t.title}</div>
+            <div class="archive-item-meta">[${boardNameById(t.boardId)}] ${
+          t.pomodoros ? `🍅 ${t.pomodoros} · ` : ''
+        }${(t.tags || []).map(x => '#' + x).join(' ')}</div>
+          </div>
+        `;
+        const restoreBtn = document.createElement('button');
+        restoreBtn.className = 'btn btn-ghost btn-sm';
+        restoreBtn.textContent = '恢复';
+        restoreBtn.onclick = () => {
+          pushUndoSnapshot();
+          state.archive = state.archive.filter(x => x.id !== t.id);
+          t.column = 'today';
+          t.completedAt = null;
+          state.tasks.unshift(t);
+          saveState();
+          render();
+          renderArchiveModal();
+          showToast('已恢复到「今日聚焦」');
+        };
+        row.appendChild(restoreBtn);
+        els.archiveList.appendChild(row);
+      });
+    });
+  }
+
+  els.archiveBtn.addEventListener('click', () => {
+    renderArchiveModal();
+    els.archiveModalBackdrop.hidden = false;
+  });
+  els.closeArchiveBtn.addEventListener('click', () => (els.archiveModalBackdrop.hidden = true));
+  els.archiveModalBackdrop.addEventListener('click', e => {
+    if (e.target === els.archiveModalBackdrop) els.archiveModalBackdrop.hidden = true;
+  });
+  els.archiveSearchInput.addEventListener('input', renderArchiveModal);
+  els.copyYearArchiveBtn.addEventListener('click', () => {
+    copyText(buildCompletedMarkdown('year', true), '已复制今年所有已完成项！');
+  });
+
+  // View Switcher, Search, Filters
+  els.viewSwitcher.addEventListener('click', e => {
+    const btn = e.target.closest('.seg-btn');
+    if (!btn) return;
+    ui.view = btn.dataset.view;
+    els.viewSwitcher.querySelectorAll('.seg-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    renderWorkspace();
+  });
+
+  els.searchInput.addEventListener('input', () => {
+    ui.search = els.searchInput.value.trim();
+    els.searchClearBtn.hidden = !ui.search;
+    renderWorkspace();
+  });
+
+  els.searchClearBtn.addEventListener('click', () => {
+    ui.search = '';
+    els.searchInput.value = '';
+    els.searchClearBtn.hidden = true;
+    renderWorkspace();
+  });
+
+  els.priorityFilters.addEventListener('click', e => {
+    const btn = e.target.closest('.chip');
+    if (!btn) return;
+    ui.priority = btn.dataset.priority;
+    els.priorityFilters.querySelectorAll('.chip').forEach(c => c.classList.remove('active'));
+    btn.classList.add('active');
+    renderWorkspace();
+  });
+
+  els.wipLimitInput.addEventListener('change', () => {
+    state.wipLimit = Math.max(1, Math.min(10, Number(els.wipLimitInput.value) || 3));
+    saveState();
+    render();
+  });
+
+  // GitHub Gist Cloud Sync
+  function updateCloudSyncUI(statusText = '', isError = false) {
+    const connected = Boolean(syncConfig.token && syncConfig.gistId);
+    els.cloudSyncBtn.classList.toggle('synced', connected && !isError);
+    els.cloudSyncBtn.textContent = connected ? '☁️ 已同步' : '☁️ 云同步';
+    els.disconnectCloudBtn.hidden = !connected;
+
+    if (connected) {
+      const timeStr = syncConfig.lastSyncAt
+        ? new Date(syncConfig.lastSyncAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        : '刚刚';
+      const msg = statusText || `已连接私有 Gist (${syncConfig.gistId.slice(0, 8)}…) · 上次同步 ${timeStr}`;
+      els.cloudSyncBanner.textContent = msg;
+      els.cloudSyncBanner.className = `sync-banner ${isError ? 'error' : 'connected'}`;
+      els.syncStatus.hidden = false;
+      els.syncStatus.textContent = isError ? '云同步异常' : `云端已同步 ${timeStr}`;
+    } else {
+      els.cloudSyncBanner.textContent = statusText || '未配置云同步（当前仅保存在本机浏览器）';
+      els.cloudSyncBanner.className = `sync-banner ${isError ? 'error' : ''}`;
+      if (!fileHandle) els.syncStatus.hidden = true;
+    }
+  }
+
+  async function gistRequest(url, method = 'GET', body = null, token = syncConfig.token) {
+    const res = await fetch(url, {
+      method,
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json'
+      },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`HTTP ${res.status} ${errText.slice(0, 80)}`);
+    }
+    return res.json();
+  }
+
+  async function createGist(token) {
+    const data = await gistRequest(
+      'https://api.github.com/gists',
+      'POST',
+      {
+        description: 'FlowBoard Personal Kanban Data (Private Sync)',
+        public: false,
+        files: {
+          [GIST_FILENAME]: { content: JSON.stringify(state, null, 2) }
+        }
+      },
+      token
+    );
+    return data.id;
+  }
+
+  async function pushToGist(silent = false) {
+    if (!syncConfig.token || !syncConfig.gistId) {
+      if (!silent) showToast('请先填写 Token 并保存配置');
+      return false;
+    }
+    try {
+      await gistRequest(`https://api.github.com/gists/${syncConfig.gistId}`, 'PATCH', {
+        files: {
+          [GIST_FILENAME]: { content: JSON.stringify(state, null, 2) }
+        }
+      });
+      syncConfig.lastSyncAt = Date.now();
+      saveSyncConfig();
+      updateCloudSyncUI();
+      if (!silent) showToast('已推送最新数据到云端 ☁️');
+      return true;
+    } catch (err) {
+      updateCloudSyncUI(`推送失败：${err.message}`, true);
+      if (!silent) showToast('云端推送失败，请检查 Token 权限或网络');
+      return false;
+    }
+  }
+
+  async function pullFromGist({ force = false, silent = false } = {}) {
+    if (!syncConfig.token || !syncConfig.gistId) {
+      if (!silent) showToast('请先填写 Token 和 Gist ID');
+      return false;
+    }
+    try {
+      const gist = await gistRequest(`https://api.github.com/gists/${syncConfig.gistId}`, 'GET');
+      const file = gist.files && gist.files[GIST_FILENAME];
+      let newsMerged = 0;
+      const newsFile = gist.files && gist.files[NEWS_GIST_FILENAME];
+      if (newsFile && newsFile.content) {
+        try {
+          const parsedNews = JSON.parse(newsFile.content);
+          const list = Array.isArray(parsedNews) ? parsedNews : parsedNews.items || [];
+          newsMerged = mergeIncomingNews(list);
+        } catch {}
+      }
+
+      if (!file || !file.content) {
+        if (newsMerged > 0) {
+          saveState(true);
+          renderNews();
+        }
+        if (!silent) showToast('云端 Gist 中未找到看板数据，已准备推送');
+        return false;
+      }
+      const remote = normalizeState(JSON.parse(file.content));
+      if (!force && (remote.updatedAt || 0) <= (state.updatedAt || 0)) {
+        if (newsMerged > 0) {
+          saveState(true);
+          renderNews();
+          showToast(`收到 ${newsMerged} 条新推送资讯 📰`);
+        }
+        syncConfig.lastSyncAt = Date.now();
+        saveSyncConfig();
+        updateCloudSyncUI();
+        if (!silent && newsMerged === 0) showToast('本地已是最新数据');
+        return true;
+      }
+
+      const currentNews = state.news;
+      state = remote;
+      mergeIncomingNews(currentNews);
+      if (newsFile && newsFile.content) {
+        try {
+          const parsedNews = JSON.parse(newsFile.content);
+          mergeIncomingNews(Array.isArray(parsedNews) ? parsedNews : parsedNews.items || []);
+        } catch {}
+      }
+      saveState(true);
+      applyTheme();
+      render();
+      syncConfig.lastSyncAt = Date.now();
+      saveSyncConfig();
+      updateCloudSyncUI();
+      if (!silent) showToast('已从云端拉取最新数据 ☁️');
+      else showToast(newsMerged > 0 ? `已同步任务及 ${newsMerged} 条新资讯` : '已自动同步云端最新任务 ☁️');
+      return true;
+    } catch (err) {
+      updateCloudSyncUI(`拉取失败：${err.message}`, true);
+      if (!silent) showToast('云端拉取失败，请检查 Token / Gist ID');
+      return false;
+    }
+  }
+
+  function openSyncModal() {
+    els.gistTokenInput.value = syncConfig.token || '';
+    els.gistIdInput.value = syncConfig.gistId || '';
+    els.pairingCodeInput.value = '';
+    updateCloudSyncUI();
+    els.syncModalBackdrop.hidden = false;
+  }
+
+  function closeSyncModal() {
+    els.syncModalBackdrop.hidden = true;
+  }
+
+  els.cloudSyncBtn.addEventListener('click', openSyncModal);
+  els.closeSyncBtn.addEventListener('click', closeSyncModal);
+  els.closeSyncFooterBtn.addEventListener('click', closeSyncModal);
+  els.syncModalBackdrop.addEventListener('click', e => {
+    if (e.target === els.syncModalBackdrop) closeSyncModal();
+  });
+
+  els.saveCloudSyncBtn.addEventListener('click', async () => {
+    const token = els.gistTokenInput.value.trim();
+    let gistId = els.gistIdInput.value.trim();
+    if (!token) {
+      showToast('请先输入 GitHub Personal Access Token');
+      return;
+    }
+
+    els.saveCloudSyncBtn.disabled = true;
+    els.saveCloudSyncBtn.textContent = '同步中...';
+    try {
+      if (!gistId) {
+        gistId = await createGist(token);
+        els.gistIdInput.value = gistId;
+        syncConfig = { token, gistId, lastSyncAt: Date.now() };
+        saveSyncConfig();
+        updateCloudSyncUI();
+        showToast('已自动创建私有 Gist 并完成首次同步 ☁️');
+      } else {
+        syncConfig = { token, gistId, lastSyncAt: syncConfig.lastSyncAt || 0 };
+        saveSyncConfig();
+        // Pull first if remote is newer, otherwise push local
+        await pullFromGist({ force: false, silent: true });
+        await pushToGist(false);
+      }
+    } catch (err) {
+      updateCloudSyncUI(`连接失败：${err.message}`, true);
+      showToast('连接 GitHub 失败，请检查 Token 是否勾选了 gist 权限');
+    } finally {
+      els.saveCloudSyncBtn.disabled = false;
+      els.saveCloudSyncBtn.textContent = '保存并立即同步';
+    }
+  });
+
+  els.pullCloudBtn.addEventListener('click', () => pullFromGist({ force: true, silent: false }));
+  els.pushCloudBtn.addEventListener('click', () => pushToGist(false));
+
+  els.copyPairingBtn.addEventListener('click', () => {
+    if (!syncConfig.token || !syncConfig.gistId) {
+      showToast('请先完成本机的云同步配置，再复制配对口令');
+      return;
+    }
+    const code = 'FB1:' + btoa(JSON.stringify({ t: syncConfig.token, g: syncConfig.gistId }));
+    copyText(code, '已复制配对口令！发到手机粘贴导入即可');
+  });
+
+  els.applyPairingBtn.addEventListener('click', async () => {
+    const raw = els.pairingCodeInput.value.trim();
+    if (!raw.startsWith('FB1:')) {
+      showToast('配对口令格式不正确（应以 FB1: 开头）');
+      return;
+    }
+    try {
+      const parsed = JSON.parse(atob(raw.slice(4)));
+      if (!parsed.t || !parsed.g) throw new Error('missing fields');
+      syncConfig = { token: parsed.t, gistId: parsed.g, lastSyncAt: 0 };
+      saveSyncConfig();
+      els.gistTokenInput.value = syncConfig.token;
+      els.gistIdInput.value = syncConfig.gistId;
+      els.pairingCodeInput.value = '';
+      await pullFromGist({ force: true, silent: false });
+    } catch {
+      showToast('配对口令解析失败，请确认复制完整');
+    }
+  });
+
+  els.disconnectCloudBtn.addEventListener('click', () => {
+    if (confirm('确定断开本机云同步吗？（不会删除本地数据和云端 Gist）')) {
+      syncConfig = { token: '', gistId: '', lastSyncAt: 0 };
+      saveSyncConfig();
+      els.gistTokenInput.value = '';
+      els.gistIdInput.value = '';
+      updateCloudSyncUI();
+      showToast('已断开本机云同步');
+    }
+  });
+
+  // Auto-pull when returning to tab (throttled to 15s)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && syncConfig.token && syncConfig.gistId) {
+      const now = Date.now();
+      if (now - lastAutoPullAt > 15000) {
+        lastAutoPullAt = now;
+        pullFromGist({ force: false, silent: true });
+      }
+    }
+  });
+
+  // News Feed & Push Integration
+  function mergeIncomingNews(items) {
+    if (!Array.isArray(items) || items.length === 0) return 0;
+    const existingKeys = new Set(state.news.map(n => n.id || `${n.title}_${n.url || ''}`));
+    let added = 0;
+    items.forEach(raw => {
+      if (!raw || !raw.title) return;
+      const id = raw.id || `n_${raw.title.slice(0, 24)}_${raw.publishedAt || ''}`;
+      const key = raw.id || `${raw.title}_${raw.url || ''}`;
+      if (existingKeys.has(id) || existingKeys.has(key)) return;
+      existingKeys.add(id);
+      state.news.unshift({
+        id,
+        title: String(raw.title).trim(),
+        summary: String(raw.summary || raw.content || '').trim(),
+        url: String(raw.url || raw.link || '').trim(),
+        source: String(raw.source || '资讯推送').trim(),
+        publishedAt: raw.publishedAt ? new Date(raw.publishedAt).getTime() || Date.now() : Date.now(),
+        read: Boolean(raw.read),
+        saved: Boolean(raw.saved)
+      });
+      added++;
+    });
+    // Keep latest 100 items
+    if (state.news.length > 100) {
+      state.news = state.news.slice(0, 100);
+    }
+    return added;
+  }
+
+  function updateNewsPushSnippet() {
+    const gid = syncConfig.gistId || '<你的_GIST_ID>';
+    const tok = syncConfig.token ? '<你的_GITHUB_TOKEN>' : '<你的_GITHUB_TOKEN>';
+    const samplePayload = JSON.stringify([
+      {
+        id: 'news_' + todayISO(),
+        title: '今日重点资讯标题',
+        summary: '这里放推送摘要内容...',
+        url: 'https://example.com',
+        source: '每日早报',
+        publishedAt: new Date().toISOString()
+      }
+    ]);
+    els.newsPushSnippet.value = `curl -X PATCH https://api.github.com/gists/${gid} \\\n  -H "Authorization: Bearer ${tok}" \\\n  -H "Accept: application/vnd.github+json" \\\n  -d '{"files":{"${NEWS_GIST_FILENAME}":{"content":${JSON.stringify(
+      samplePayload
+    )}}}}'`;
+  }
+
+  function formatRelativeTime(ts) {
+    if (!ts) return '';
+    const diffMin = Math.floor((Date.now() - ts) / 60000);
+    if (diffMin < 1) return '刚刚';
+    if (diffMin < 60) return `${diffMin} 分钟前`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${diffHr} 小时前`;
+    return toISODate(ts).slice(5);
+  }
+
+  function renderNews() {
+    const unreadCount = state.news.filter(n => !n.read).length;
+    els.newsUnreadBadge.hidden = unreadCount === 0;
+    els.newsUnreadBadge.textContent = unreadCount > 99 ? '99+' : String(unreadCount);
+
+    const sources = [];
+    if (syncConfig.token && syncConfig.gistId) sources.push('Gist 云推送');
+    if (state.newsFeedUrl) sources.push('外部订阅');
+    els.newsSourceStatus.textContent = sources.length ? sources.join(' + ') : '本地';
+
+    const list = state.news
+      .filter(n => {
+        if (ui.newsFilter === 'unread') return !n.read;
+        if (ui.newsFilter === 'saved') return n.saved;
+        return true;
+      })
+      .sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0));
+
+    els.newsList.innerHTML = '';
+    if (list.length === 0) {
+      els.newsList.innerHTML = '<div class="empty-state">暂无匹配的资讯</div>';
+      return;
+    }
+
+    list.forEach(item => {
+      const card = document.createElement('article');
+      card.className = `news-item ${item.read ? 'read' : 'unread'}`;
+
+      const top = document.createElement('div');
+      top.className = 'news-item-top';
+
+      const titleEl = item.url ? document.createElement('a') : document.createElement('div');
+      titleEl.className = 'news-item-title';
+      titleEl.textContent = item.title;
+      if (item.url) {
+        titleEl.href = item.url;
+        titleEl.target = '_blank';
+        titleEl.rel = 'noopener';
+        titleEl.onclick = () => {
+          if (!item.read) {
+            item.read = true;
+            saveState();
+            renderNews();
+          }
+        };
+      }
+      top.appendChild(titleEl);
+      card.appendChild(top);
+
+      if (item.summary) {
+        const sum = document.createElement('div');
+        sum.className = 'news-item-summary';
+        sum.textContent = item.summary;
+        card.appendChild(sum);
+      }
+
+      const footer = document.createElement('div');
+      footer.className = 'news-item-footer';
+
+      const meta = document.createElement('div');
+      meta.className = 'news-item-meta';
+      meta.innerHTML = `<span class="badge">${item.source || '资讯'}</span><span>${formatRelativeTime(
+        item.publishedAt
+      )}</span>`;
+
+      const actions = document.createElement('div');
+      actions.className = 'news-item-actions';
+
+      const toTaskBtn = document.createElement('button');
+      toTaskBtn.className = 'col-action-btn copy-btn';
+      toTaskBtn.textContent = '+ 转任务';
+      toTaskBtn.title = '一键转为「待办箱」任务卡片';
+      toTaskBtn.onclick = () => {
+        pushUndoSnapshot();
+        state.tasks.unshift({
+          id: createId(),
+          boardId: state.activeBoardId,
+          title: item.title,
+          desc: [item.summary, item.url ? `原文链接：${item.url}` : ''].filter(Boolean).join('\n\n'),
+          column: 'backlog',
+          priority: 'p2',
+          mit: false,
+          due: '',
+          recurrence: 'none',
+          tags: ['资讯'],
+          subtasks: [],
+          pomodoros: 0,
+          estPomodoros: 0,
+          createdAt: Date.now(),
+          completedAt: null
+        });
+        item.read = true;
+        saveState();
+        render();
+        showToast('已转入「待办箱」');
+      };
+
+      const saveBtn = document.createElement('button');
+      saveBtn.className = `col-action-btn ${item.saved ? 'star-active' : ''}`;
+      saveBtn.textContent = item.saved ? '★' : '☆';
+      saveBtn.title = item.saved ? '取消收藏' : '收藏资讯';
+      saveBtn.onclick = () => {
+        item.saved = !item.saved;
+        saveState();
+        renderNews();
+      };
+
+      const readBtn = document.createElement('button');
+      readBtn.className = 'col-action-btn';
+      readBtn.textContent = item.read ? '标未读' : '已读';
+      readBtn.onclick = () => {
+        item.read = !item.read;
+        saveState();
+        renderNews();
+      };
+
+      const delBtn = document.createElement('button');
+      delBtn.className = 'col-action-btn';
+      delBtn.innerHTML = '&times;';
+      delBtn.title = '删除此条资讯';
+      delBtn.onclick = () => {
+        state.news = state.news.filter(x => x.id !== item.id);
+        saveState();
+        renderNews();
+      };
+
+      actions.appendChild(toTaskBtn);
+      actions.appendChild(saveBtn);
+      actions.appendChild(readBtn);
+      actions.appendChild(delBtn);
+
+      footer.appendChild(meta);
+      footer.appendChild(actions);
+      card.appendChild(footer);
+      els.newsList.appendChild(card);
+    });
+  }
+
+  async function refreshNews(silent = false) {
+    let totalAdded = 0;
+
+    // 1. Pull from GitHub Gist flowboard-news.json
+    if (syncConfig.token && syncConfig.gistId) {
+      try {
+        const gist = await gistRequest(`https://api.github.com/gists/${syncConfig.gistId}`, 'GET');
+        const newsFile = gist.files && gist.files[NEWS_GIST_FILENAME];
+        if (newsFile && newsFile.content) {
+          const parsed = JSON.parse(newsFile.content);
+          totalAdded += mergeIncomingNews(Array.isArray(parsed) ? parsed : parsed.items || []);
+        }
+      } catch {
+        if (!silent) showToast('从 Gist 拉取资讯失败');
+      }
+    }
+
+    // 2. Pull from external JSON Feed URL
+    if (state.newsFeedUrl) {
+      try {
+        const res = await fetch(state.newsFeedUrl);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const parsed = await res.json();
+        totalAdded += mergeIncomingNews(Array.isArray(parsed) ? parsed : parsed.items || []);
+      } catch {
+        if (!silent) showToast('外部资讯链接拉取失败（请确认支持 CORS 且返回 JSON）');
+      }
+    }
+
+    if (totalAdded > 0) {
+      saveState();
+      renderNews();
+      showToast(`更新了 ${totalAdded} 条新资讯 📰`);
+    } else if (!silent) {
+      showToast('资讯已是最新');
+    }
+  }
+
+  function openNewsDrawer() {
+    els.newsFeedUrlInput.value = state.newsFeedUrl || '';
+    updateNewsPushSnippet();
+    renderNews();
+    els.newsDrawerBackdrop.hidden = false;
+  }
+
+  function closeNewsDrawer() {
+    els.newsDrawerBackdrop.hidden = true;
+  }
+
+  els.newsBtn.addEventListener('click', openNewsDrawer);
+  els.closeNewsBtn.addEventListener('click', closeNewsDrawer);
+  els.newsDrawerBackdrop.addEventListener('click', e => {
+    if (e.target === els.newsDrawerBackdrop) closeNewsDrawer();
+  });
+
+  els.newsConfigToggleBtn.addEventListener('click', () => {
+    els.newsConfigPanel.hidden = !els.newsConfigPanel.hidden;
+    updateNewsPushSnippet();
+  });
+
+  els.newsRefreshBtn.addEventListener('click', () => refreshNews(false));
+
+  els.saveNewsUrlBtn.addEventListener('click', () => {
+    state.newsFeedUrl = els.newsFeedUrlInput.value.trim();
+    saveState();
+    renderNews();
+    showToast(state.newsFeedUrl ? '已保存资讯订阅地址，正在拉取...' : '已清空外部订阅地址');
+    if (state.newsFeedUrl) refreshNews(false);
+  });
+
+  els.copyPushCurlBtn.addEventListener('click', () => {
+    copyText(els.newsPushSnippet.value, '已复制推送接入脚本！');
+  });
+
+  els.addManualNewsBtn.addEventListener('click', () => {
+    const title = els.manualNewsTitleInput.value.trim();
+    if (!title) return;
+    mergeIncomingNews([
+      {
+        id: createId('n'),
+        title,
+        url: els.manualNewsUrlInput.value.trim(),
+        source: '手动收藏',
+        publishedAt: Date.now()
+      }
+    ]);
+    els.manualNewsTitleInput.value = '';
+    els.manualNewsUrlInput.value = '';
+    saveState();
+    renderNews();
+    showToast('已添加到资讯列表');
+  });
+
+  els.newsFilterTabs.addEventListener('click', e => {
+    const btn = e.target.closest('.seg-btn');
+    if (!btn) return;
+    ui.newsFilter = btn.dataset.filter;
+    els.newsFilterTabs.querySelectorAll('.seg-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    renderNews();
+  });
+
+  els.markAllReadBtn.addEventListener('click', () => {
+    state.news.forEach(n => (n.read = true));
+    saveState();
+    renderNews();
+    showToast('已全部标为已读');
+  });
+
+  // Local File System Access Sync
+  els.fileSyncBtn.addEventListener('click', async () => {
+    if (!window.showSaveFilePicker) {
+      showToast('当前浏览器不支持本地文件直连，请用 Chrome/Edge 或使用导出备份');
+      return;
+    }
+    try {
+      fileHandle = await window.showSaveFilePicker({
+        suggestedName: 'flowboard-data.json',
+        types: [{ description: 'JSON 数据文件', accept: { 'application/json': ['.json'] } }]
+      });
+      await syncToLocalFile();
+      showToast(`已绑定本地文件：${fileHandle.name}，后续修改自动落盘`);
+    } catch {
+      // User cancelled picker
+    }
+  });
+
+  // Export & Import
+  els.exportBtn.addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `flowboard-backup-${todayISO()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('已导出 JSON 备份');
+  });
+
+  els.importBtn.addEventListener('click', () => els.importFileInput.click());
+  els.importFileInput.addEventListener('change', e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        pushUndoSnapshot();
+        state = normalizeState(JSON.parse(reader.result));
+        saveState();
+        applyTheme();
+        render();
+        showToast(`成功导入 ${state.tasks.length} 条活跃任务与 ${state.archive.length} 条归档`);
+      } catch {
+        undoStack.pop();
+        updateUndoBtn();
+        showToast('导入失败：JSON 格式不正确');
+      }
+      els.importFileInput.value = '';
+    };
+    reader.readAsText(file);
+  });
+
+  // Misc buttons
+  els.newTaskBtn.addEventListener('click', () => openTaskModal(null, 'today'));
+  els.undoBtn.addEventListener('click', undo);
+  els.themeToggleBtn.addEventListener('click', toggleTheme);
+  els.shortcutsBtn.addEventListener('click', () => (els.shortcutsModalBackdrop.hidden = false));
+  els.closeShortcutsBtn.addEventListener('click', () => (els.shortcutsModalBackdrop.hidden = true));
+  els.shortcutsModalBackdrop.addEventListener('click', e => {
+    if (e.target === els.shortcutsModalBackdrop) els.shortcutsModalBackdrop.hidden = true;
+  });
+
+  // Global keyboard shortcuts
+  document.addEventListener('keydown', e => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+      const tag = document.activeElement.tagName;
+      if (tag !== 'INPUT' && tag !== 'TEXTAREA') {
+        e.preventDefault();
+        undo();
+        return;
+      }
+    }
+
+    const tag = document.activeElement.tagName;
+    const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+
+    if (e.key === 'Escape') {
+      if (!els.zenOverlay.hidden) closeZenMode();
+      else if (!els.newsDrawerBackdrop.hidden) closeNewsDrawer();
+      else if (!els.taskModalBackdrop.hidden) closeTaskModal();
+      else if (!els.reviewModalBackdrop.hidden) els.reviewModalBackdrop.hidden = true;
+      else if (!els.archiveModalBackdrop.hidden) els.archiveModalBackdrop.hidden = true;
+      else if (!els.syncModalBackdrop.hidden) closeSyncModal();
+      else if (!els.shortcutsModalBackdrop.hidden) els.shortcutsModalBackdrop.hidden = true;
+      else if (document.activeElement === els.searchInput) els.searchInput.blur();
+      return;
+    }
+
+    if (isTyping) return;
+
+    const k = e.key.toLowerCase();
+    if (k === 'n') {
+      e.preventDefault();
+      openTaskModal(null, 'today');
+    } else if (e.key === '/') {
+      e.preventDefault();
+      els.searchInput.focus();
+    } else if (k === 't') {
+      e.preventDefault();
+      toggleTheme();
+    } else if (k === 'z') {
+      e.preventDefault();
+      if (els.zenOverlay.hidden) openZenMode();
+      else closeZenMode();
+    } else if (k === 'r') {
+      e.preventDefault();
+      openReviewModal('today');
+    } else if (k === 'i') {
+      e.preventDefault();
+      if (els.newsDrawerBackdrop.hidden) openNewsDrawer();
+      else closeNewsDrawer();
+    } else if (e.key === ' ') {
+      e.preventDefault();
+      toggleTimer();
+    } else if (e.key === '?') {
+      e.preventDefault();
+      els.shortcutsModalBackdrop.hidden = !els.shortcutsModalBackdrop.hidden;
+    }
+  });
+
+  function render() {
+    renderBoardTabs();
+    renderStats();
+    renderTagFilters();
+    renderWorkspace();
+    renderNews();
+    updateUndoBtn();
+  }
+
+  // Init
+  applyTheme();
+  renderDate();
+  updateClockDisplay();
+  updateCloudSyncUI();
+  render();
+  if (syncConfig.token && syncConfig.gistId) {
+    lastAutoPullAt = Date.now();
+    pullFromGist({ force: false, silent: true });
+  } else if (state.newsFeedUrl) {
+    refreshNews(true);
+  }
+})();
