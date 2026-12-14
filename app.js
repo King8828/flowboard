@@ -1443,7 +1443,7 @@
     els.focusBar.classList.toggle('running', timer.running && !isBreak);
     els.focusBar.classList.toggle('break-mode', isBreak);
 
-    document.title = timer.running ? `[${str}] ${isBreak ? '短休' : '专注'} · FlowBoard` : 'FlowBoard — 高效个人工作看板';
+    document.title = timer.running ? `[${str}] ${isBreak ? '短休' : '专注'} · 个人工作看板` : '个人工作看板';
 
     els.focusToggleBtn.innerHTML = timer.running
       ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>'
