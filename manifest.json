@@ -1,9 +1,9 @@
 {
-  "name": "FlowBoard 个人工作看板",
-  "short_name": "FlowBoard",
+  "name": "个人工作看板",
+  "short_name": "个人工作看板",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#f6f7f9",
-  "theme_color": "#2563eb",
+  "background_color": "#eef2f7",
+  "theme_color": "#007aff",
   "description": "高效的个人工作看板（支持跨设备云同步、番茄专注与资讯推送）"
 }
