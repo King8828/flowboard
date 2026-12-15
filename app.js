@@ -450,7 +450,9 @@
 
     // News drawer
     newsDrawerBackdrop: document.getElementById('newsDrawerBackdrop'),
+    newsDrawer: document.querySelector('#newsDrawerBackdrop .drawer'),
     newsSourceStatus: document.getElementById('newsSourceStatus'),
+    newsWideBtn: document.getElementById('newsWideBtn'),
     newsRefreshBtn: document.getElementById('newsRefreshBtn'),
     newsConfigToggleBtn: document.getElementById('newsConfigToggleBtn'),
     closeNewsBtn: document.getElementById('closeNewsBtn'),
@@ -2125,6 +2127,45 @@
     return toISODate(ts).slice(5);
   }
 
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function renderRichInline(text) {
+    return escapeHtml(text)
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>');
+  }
+
+  function renderNewsMarkdown(summary) {
+    const lines = String(summary || '').split(/\r?\n/);
+    const htmlParts = [];
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line || line === '---') continue;
+      if (line.startsWith('>')) {
+        const quoteText = line.replace(/^>\s*/, '');
+        htmlParts.push(`<blockquote class="news-quote">${renderRichInline(quoteText)}</blockquote>`);
+      } else if (/^[-*•]\s+/.test(line)) {
+        const itemText = line.replace(/^[-*•]\s+/, '');
+        htmlParts.push(`<div class="news-bullet">${renderRichInline(itemText)}</div>`);
+      } else {
+        htmlParts.push(`<p>${renderRichInline(line)}</p>`);
+      }
+    }
+    return htmlParts.join('');
+  }
+
+  function extractNewsDateKey(item) {
+    const m = String(item.title || '').match(/(20\d{2}-\d{2}-\d{2})/);
+    if (m) return m[1];
+    return toISODate(item.publishedAt || Date.now());
+  }
+
   function renderNews() {
     const unreadCount = state.news.filter(n => !n.read).length;
     els.newsUnreadBadge.hidden = unreadCount === 0;
@@ -2149,117 +2190,160 @@
       return;
     }
 
+    // Group news by date (newest date first)
+    const groups = new Map();
     list.forEach(item => {
-      const card = document.createElement('article');
-      card.className = `news-item ${item.read ? 'read' : 'unread'}`;
+      const dt = extractNewsDateKey(item);
+      if (!groups.has(dt)) groups.set(dt, []);
+      groups.get(dt).push(item);
+    });
 
-      const top = document.createElement('div');
-      top.className = 'news-item-top';
+    const todayStr = todayISO();
+    const yesterdayStr = todayISO(-1);
+    const sortedDates = Array.from(groups.keys()).sort((a, b) => b.localeCompare(a));
 
-      const titleEl = item.url ? document.createElement('a') : document.createElement('div');
-      titleEl.className = 'news-item-title';
-      titleEl.textContent = item.title;
-      if (item.url) {
-        titleEl.href = item.url;
-        titleEl.target = '_blank';
-        titleEl.rel = 'noopener';
-        titleEl.onclick = () => {
-          if (!item.read) {
-            item.read = true;
-            saveState();
-            renderNews();
-          }
+    sortedDates.forEach((dt, groupIdx) => {
+      const items = groups.get(dt);
+      const groupEl = document.createElement('div');
+      // Expand newest date group by default; collapse older dates when multiple days exist
+      const shouldCollapse = groupIdx > 0 && sortedDates.length > 1;
+      groupEl.className = `news-date-group ${shouldCollapse ? 'collapsed' : ''}`;
+
+      const dateLabel =
+        dt === todayStr ? `今天 · ${dt}` : dt === yesterdayStr ? `昨天 · ${dt}` : dt;
+      const unreadInGroup = items.filter(x => !x.read).length;
+
+      const headerEl = document.createElement('div');
+      headerEl.className = 'news-date-header';
+      headerEl.innerHTML = `
+        <span>${dateLabel}（${items.length} 个板块${unreadInGroup ? ` · ${unreadInGroup} 未读` : ''}）</span>
+        <span>${shouldCollapse ? '展开 ▾' : '收起 ▴'}</span>
+      `;
+      headerEl.onclick = () => {
+        const collapsed = groupEl.classList.toggle('collapsed');
+        headerEl.lastElementChild.textContent = collapsed ? '展开 ▾' : '收起 ▴';
+      };
+
+      const bodyEl = document.createElement('div');
+      bodyEl.className = 'news-date-body';
+
+      items.forEach(item => {
+        const card = document.createElement('article');
+        card.className = `news-item ${item.read ? 'read' : 'unread'}`;
+
+        const top = document.createElement('div');
+        top.className = 'news-item-top';
+
+        const cleanTitle = String(item.title || '').replace(/\s*\(20\d{2}-\d{2}-\d{2}\)\s*$/, '');
+        const titleEl = item.url ? document.createElement('a') : document.createElement('div');
+        titleEl.className = 'news-item-title';
+        titleEl.textContent = cleanTitle;
+        if (item.url) {
+          titleEl.href = item.url;
+          titleEl.target = '_blank';
+          titleEl.rel = 'noopener';
+          titleEl.onclick = () => {
+            if (!item.read) {
+              item.read = true;
+              saveState();
+              renderNews();
+            }
+          };
+        }
+        top.appendChild(titleEl);
+        card.appendChild(top);
+
+        if (item.summary) {
+          const sum = document.createElement('div');
+          sum.className = 'news-item-summary';
+          sum.innerHTML = renderNewsMarkdown(item.summary);
+          card.appendChild(sum);
+        }
+
+        const footer = document.createElement('div');
+        footer.className = 'news-item-footer';
+
+        const meta = document.createElement('div');
+        meta.className = 'news-item-meta';
+        meta.innerHTML = `<span class="badge">${escapeHtml(item.source || '资讯')}</span><span>${formatRelativeTime(
+          item.publishedAt
+        )}</span>`;
+
+        const actions = document.createElement('div');
+        actions.className = 'news-item-actions';
+
+        const toTaskBtn = document.createElement('button');
+        toTaskBtn.className = 'col-action-btn copy-btn';
+        toTaskBtn.textContent = '+ 转任务';
+        toTaskBtn.title = '一键转为「待办箱」任务卡片';
+        toTaskBtn.onclick = () => {
+          pushUndoSnapshot();
+          state.tasks.unshift({
+            id: createId(),
+            boardId: state.activeBoardId,
+            title: cleanTitle,
+            desc: [item.summary, item.url ? `原文链接：${item.url}` : ''].filter(Boolean).join('\n\n'),
+            column: 'backlog',
+            priority: 'p2',
+            mit: false,
+            due: '',
+            recurrence: 'none',
+            tags: ['资讯'],
+            subtasks: [],
+            pomodoros: 0,
+            estPomodoros: 0,
+            createdAt: Date.now(),
+            completedAt: null
+          });
+          item.read = true;
+          saveState();
+          render();
+          showToast('已转入「待办箱」');
         };
-      }
-      top.appendChild(titleEl);
-      card.appendChild(top);
 
-      if (item.summary) {
-        const sum = document.createElement('div');
-        sum.className = 'news-item-summary';
-        sum.textContent = item.summary;
-        card.appendChild(sum);
-      }
+        const saveBtn = document.createElement('button');
+        saveBtn.className = `col-action-btn ${item.saved ? 'star-active' : ''}`;
+        saveBtn.textContent = item.saved ? '★' : '☆';
+        saveBtn.title = item.saved ? '取消收藏' : '收藏资讯';
+        saveBtn.onclick = () => {
+          item.saved = !item.saved;
+          saveState();
+          renderNews();
+        };
 
-      const footer = document.createElement('div');
-      footer.className = 'news-item-footer';
+        const readBtn = document.createElement('button');
+        readBtn.className = 'col-action-btn';
+        readBtn.textContent = item.read ? '标未读' : '已读';
+        readBtn.onclick = () => {
+          item.read = !item.read;
+          saveState();
+          renderNews();
+        };
 
-      const meta = document.createElement('div');
-      meta.className = 'news-item-meta';
-      meta.innerHTML = `<span class="badge">${item.source || '资讯'}</span><span>${formatRelativeTime(
-        item.publishedAt
-      )}</span>`;
+        const delBtn = document.createElement('button');
+        delBtn.className = 'col-action-btn';
+        delBtn.innerHTML = '&times;';
+        delBtn.title = '删除此条资讯';
+        delBtn.onclick = () => {
+          state.news = state.news.filter(x => x.id !== item.id);
+          saveState();
+          renderNews();
+        };
 
-      const actions = document.createElement('div');
-      actions.className = 'news-item-actions';
+        actions.appendChild(toTaskBtn);
+        actions.appendChild(saveBtn);
+        actions.appendChild(readBtn);
+        actions.appendChild(delBtn);
 
-      const toTaskBtn = document.createElement('button');
-      toTaskBtn.className = 'col-action-btn copy-btn';
-      toTaskBtn.textContent = '+ 转任务';
-      toTaskBtn.title = '一键转为「待办箱」任务卡片';
-      toTaskBtn.onclick = () => {
-        pushUndoSnapshot();
-        state.tasks.unshift({
-          id: createId(),
-          boardId: state.activeBoardId,
-          title: item.title,
-          desc: [item.summary, item.url ? `原文链接：${item.url}` : ''].filter(Boolean).join('\n\n'),
-          column: 'backlog',
-          priority: 'p2',
-          mit: false,
-          due: '',
-          recurrence: 'none',
-          tags: ['资讯'],
-          subtasks: [],
-          pomodoros: 0,
-          estPomodoros: 0,
-          createdAt: Date.now(),
-          completedAt: null
-        });
-        item.read = true;
-        saveState();
-        render();
-        showToast('已转入「待办箱」');
-      };
+        footer.appendChild(meta);
+        footer.appendChild(actions);
+        card.appendChild(footer);
+        bodyEl.appendChild(card);
+      });
 
-      const saveBtn = document.createElement('button');
-      saveBtn.className = `col-action-btn ${item.saved ? 'star-active' : ''}`;
-      saveBtn.textContent = item.saved ? '★' : '☆';
-      saveBtn.title = item.saved ? '取消收藏' : '收藏资讯';
-      saveBtn.onclick = () => {
-        item.saved = !item.saved;
-        saveState();
-        renderNews();
-      };
-
-      const readBtn = document.createElement('button');
-      readBtn.className = 'col-action-btn';
-      readBtn.textContent = item.read ? '标未读' : '已读';
-      readBtn.onclick = () => {
-        item.read = !item.read;
-        saveState();
-        renderNews();
-      };
-
-      const delBtn = document.createElement('button');
-      delBtn.className = 'col-action-btn';
-      delBtn.innerHTML = '&times;';
-      delBtn.title = '删除此条资讯';
-      delBtn.onclick = () => {
-        state.news = state.news.filter(x => x.id !== item.id);
-        saveState();
-        renderNews();
-      };
-
-      actions.appendChild(toTaskBtn);
-      actions.appendChild(saveBtn);
-      actions.appendChild(readBtn);
-      actions.appendChild(delBtn);
-
-      footer.appendChild(meta);
-      footer.appendChild(actions);
-      card.appendChild(footer);
-      els.newsList.appendChild(card);
+      groupEl.appendChild(headerEl);
+      groupEl.appendChild(bodyEl);
+      els.newsList.appendChild(groupEl);
     });
   }
 
@@ -2321,6 +2405,10 @@
   els.newsConfigToggleBtn.addEventListener('click', () => {
     els.newsConfigPanel.hidden = !els.newsConfigPanel.hidden;
     updateNewsPushSnippet();
+  });
+
+  els.newsWideBtn.addEventListener('click', () => {
+    els.newsDrawer.classList.toggle('wide');
   });
 
   els.newsRefreshBtn.addEventListener('click', () => refreshNews(false));
