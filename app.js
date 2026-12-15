@@ -22,7 +22,7 @@
 
   const PRIORITY_LABELS = { p0: '紧急', p1: '高', p2: '中', p3: '低' };
   const PRIORITY_ORDER = { p0: 0, p1: 1, p2: 2, p3: 3 };
-  const RECURRENCE_LABELS = { none: '', daily: '每日', weekly: '每周', monthly: '每月' };
+  const RECURRENCE_LABELS = { none: '', daily: '每日', weekdays: '工作日', weekly: '每周', monthly: '每月' };
 
   function toISODate(dateObj) {
     const d = dateObj instanceof Date ? dateObj : new Date(dateObj);
@@ -40,9 +40,18 @@
 
   function nextRecurrenceDate(baseDateStr, recurrence) {
     const d = baseDateStr ? new Date(baseDateStr + 'T00:00:00') : new Date();
-    if (recurrence === 'daily') d.setDate(d.getDate() + 1);
-    else if (recurrence === 'weekly') d.setDate(d.getDate() + 7);
-    else if (recurrence === 'monthly') d.setMonth(d.getMonth() + 1);
+    if (recurrence === 'daily') {
+      d.setDate(d.getDate() + 1);
+    } else if (recurrence === 'weekdays') {
+      d.setDate(d.getDate() + 1);
+      while (d.getDay() === 0 || d.getDay() === 6) {
+        d.setDate(d.getDate() + 1);
+      }
+    } else if (recurrence === 'weekly') {
+      d.setDate(d.getDate() + 7);
+    } else if (recurrence === 'monthly') {
+      d.setMonth(d.getMonth() + 1);
+    }
     return toISODate(d);
   }
 
@@ -1186,7 +1195,7 @@
     const nextTask = {
       ...completedTask,
       id: createId(),
-      column: completedTask.recurrence === 'daily' ? 'today' : 'backlog',
+      column: completedTask.recurrence === 'daily' || completedTask.recurrence === 'weekdays' ? 'today' : 'backlog',
       due: nextDue,
       mit: false,
       pomodoros: 0,
