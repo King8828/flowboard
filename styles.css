@@ -1535,32 +1535,38 @@ html, body {
 .drawer-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.3);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  background: rgba(15, 23, 42, 0.34);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   z-index: 60;
-  display: flex;
-  justify-content: flex-end;
+  display: grid;
+  place-items: center;
+  padding: 20px;
 }
 
 .drawer-backdrop[hidden] { display: none; }
 
 .drawer {
-  width: 560px;
-  max-width: 100vw;
-  height: 100%;
+  width: 720px;
+  max-width: 95vw;
+  height: 86vh;
+  max-height: 86vh;
   background: var(--glass-modal);
   backdrop-filter: blur(30px) saturate(190%);
   -webkit-backdrop-filter: blur(30px) saturate(190%);
-  border-left: 1px solid var(--border-glass);
-  box-shadow: var(--shadow-lg);
+  border: 1px solid var(--border-glass);
+  border-radius: 22px;
+  box-shadow: var(--shadow-lg), var(--glass-inner-highlight);
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  transition: width 0.25s var(--ease-apple);
+  transition: width 0.25s var(--ease-apple), height 0.25s var(--ease-apple);
 }
 
 .drawer.wide {
-  width: 780px;
+  width: 960px;
+  height: 92vh;
+  max-height: 92vh;
 }
 
 .news-header-left,
