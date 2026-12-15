@@ -623,7 +623,7 @@
       .map(s => s.trim())
       .filter(Boolean);
     if (descLines.length === 0) return `${idx}. ${boardTag}${t.title}`;
-    return `${idx}. ${boardTag}${t.title}\n   ${descLines.join('\n   ')}`;
+    return `${idx}. ${boardTag}${t.title}\n   · ${descLines.join('\n   · ')}`;
   }
 
   function formatCompletedHtmlItem(idx, t, includeBoardPrefix = false) {
@@ -637,7 +637,7 @@
     )}</div>`;
     if (descLines.length === 0) return titleHtml;
     const descHtml = `<div style="font-size:12px;line-height:1.5;color:#6e6e73;padding-left:18px;margin-bottom:4px;">${descLines
-      .map(escapeHtml)
+      .map(line => `· ${escapeHtml(line)}`)
       .join('<br/>')}</div>`;
     return titleHtml + descHtml;
   }
