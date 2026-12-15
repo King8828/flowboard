@@ -505,6 +505,23 @@
     }
   }
 
+  async function copyRichText(plainText, htmlText, successMsg) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.write && typeof ClipboardItem !== 'undefined') {
+        const item = new ClipboardItem({
+          'text/plain': new Blob([plainText], { type: 'text/plain' }),
+          'text/html': new Blob([htmlText], { type: 'text/html' })
+        });
+        await navigator.clipboard.write([item]);
+        showToast(successMsg);
+        return;
+      }
+    } catch {
+      // Fall back to plain text copy
+    }
+    await copyText(plainText, successMsg);
+  }
+
   // Theme
   function applyTheme() {
     document.documentElement.setAttribute('data-theme', state.theme);
@@ -599,7 +616,33 @@
     return filtered.sort((a, b) => (b.completedAt || b.createdAt || 0) - (a.completedAt || a.createdAt || 0));
   }
 
-  function buildCompletedMarkdown(scope = 'year', includeAllBoards = true) {
+  function formatCompletedLine(idx, t, includeBoardPrefix = false) {
+    const boardTag = includeBoardPrefix ? `[${boardNameById(t.boardId)}] ` : '';
+    const descLines = (t.desc || '')
+      .split(/\r?\n/)
+      .map(s => s.trim())
+      .filter(Boolean);
+    if (descLines.length === 0) return `${idx}. ${boardTag}${t.title}`;
+    return `${idx}. ${boardTag}${t.title}\n   ${descLines.join('\n   ')}`;
+  }
+
+  function formatCompletedHtmlItem(idx, t, includeBoardPrefix = false) {
+    const boardTag = includeBoardPrefix ? `[${boardNameById(t.boardId)}] ` : '';
+    const descLines = (t.desc || '')
+      .split(/\r?\n/)
+      .map(s => s.trim())
+      .filter(Boolean);
+    const titleHtml = `<div style="font-size:14px;line-height:1.6;color:#1d1d1f;margin-top:4px;">${idx}. ${escapeHtml(
+      boardTag + t.title
+    )}</div>`;
+    if (descLines.length === 0) return titleHtml;
+    const descHtml = `<div style="font-size:12px;line-height:1.5;color:#6e6e73;padding-left:18px;margin-bottom:4px;">${descLines
+      .map(escapeHtml)
+      .join('<br/>')}</div>`;
+    return titleHtml + descHtml;
+  }
+
+  function getFilteredCompleted(scope = 'year', includeAllBoards = true) {
     const now = new Date();
     const currentYear = now.getFullYear();
     const todayStr = todayISO();
@@ -613,49 +656,28 @@
       if (scope === 'week') return dt >= weekAgoStr && dt <= todayStr;
       return dt.startsWith(String(currentYear));
     });
+    return { completed, currentYear, todayStr, weekAgoStr };
+  }
+
+  function buildCompletedMarkdown(scope = 'year', includeAllBoards = true) {
+    const { completed, currentYear, todayStr, weekAgoStr } = getFilteredCompleted(scope, includeAllBoards);
 
     if (scope === 'today') {
-      const doing = state.tasks.filter(
-        t => (includeAllBoards || t.boardId === state.activeBoardId) && (t.column === 'doing' || t.column === 'today')
-      );
-      const lines = [
-        `## 工作日报 (${todayStr})`,
-        `> 今日完成 ${completed.length} 项 · 累计专注 ${state.focusMinutesToday} 分钟`,
-        '',
-        '### 今日已完成'
-      ];
-      if (completed.length === 0) {
-        lines.push('- （暂无已完成项）');
-      } else {
-        completed.forEach(t => {
-          const tags = t.tags && t.tags.length ? ` [${t.tags.join('/')}]` : '';
-          const pomo = t.pomodoros ? ` (🍅${t.pomodoros})` : '';
-          lines.push(`- [x] ${t.title}${tags}${pomo}`);
-        });
-      }
-      lines.push('', '### 进行中 / 明日计划');
-      if (doing.length === 0) {
-        lines.push('- （暂无待推进项）');
-      } else {
-        doing.slice(0, 8).forEach(t => {
-          lines.push(`- [ ] ${t.title}`);
-        });
-      }
-      return lines.join('\n');
+      if (completed.length === 0) return '今日暂无已完成项';
+      return completed.map((t, i) => formatCompletedLine(i + 1, t, false)).join('\n');
     }
 
     const title =
       scope === 'week'
-        ? `## 本周完成汇总 (${weekAgoStr} ~ ${todayStr})`
-        : `## ${currentYear} 年已完成事项汇总 (共 ${completed.length} 项)`;
+        ? `本周完成汇总 (${weekAgoStr} ~ ${todayStr})`
+        : `${currentYear} 年已完成事项汇总 (共 ${completed.length} 项)`;
 
     const lines = [title, ''];
     if (completed.length === 0) {
-      lines.push('- 暂无已完成记录');
+      lines.push('暂无已完成记录');
       return lines.join('\n');
     }
 
-    // Group by date
     const groups = new Map();
     completed.forEach(t => {
       const dt = toISODate(t.completedAt || t.createdAt || Date.now());
@@ -664,17 +686,46 @@
     });
 
     groups.forEach((items, dt) => {
-      lines.push(`### ${dt}`);
-      items.forEach(t => {
-        const boardTag = includeAllBoards ? `[${boardNameById(t.boardId)}] ` : '';
-        const tags = t.tags && t.tags.length ? ` #${t.tags.join(' #')}` : '';
-        const pomo = t.pomodoros ? ` (🍅${t.pomodoros})` : '';
-        lines.push(`- [x] ${boardTag}${t.title}${tags}${pomo}`);
+      lines.push(`${dt}`);
+      items.forEach((t, i) => {
+        lines.push(formatCompletedLine(i + 1, t, includeAllBoards));
       });
       lines.push('');
     });
 
     return lines.join('\n').trim();
+  }
+
+  function buildCompletedHtml(scope = 'year', includeAllBoards = true) {
+    const { completed, currentYear, todayStr, weekAgoStr } = getFilteredCompleted(scope, includeAllBoards);
+
+    if (scope === 'today') {
+      if (completed.length === 0) return '<div style="font-size:14px;">今日暂无已完成项</div>';
+      return `<div>${completed.map((t, i) => formatCompletedHtmlItem(i + 1, t, false)).join('')}</div>`;
+    }
+
+    const title =
+      scope === 'week'
+        ? `本周完成汇总 (${weekAgoStr} ~ ${todayStr})`
+        : `${currentYear} 年已完成事项汇总 (共 ${completed.length} 项)`;
+
+    if (completed.length === 0) {
+      return `<div style="font-size:14px;"><strong>${escapeHtml(title)}</strong><br/>暂无已完成记录</div>`;
+    }
+
+    const groups = new Map();
+    completed.forEach(t => {
+      const dt = toISODate(t.completedAt || t.createdAt || Date.now());
+      if (!groups.has(dt)) groups.set(dt, []);
+      groups.get(dt).push(t);
+    });
+
+    const parts = [`<div style="font-size:15px;font-weight:700;margin-bottom:8px;">${escapeHtml(title)}</div>`];
+    groups.forEach((items, dt) => {
+      parts.push(`<div style="font-size:13px;font-weight:600;color:#424245;margin-top:10px;">${escapeHtml(dt)}</div>`);
+      items.forEach((t, i) => parts.push(formatCompletedHtmlItem(i + 1, t, includeAllBoards)));
+    });
+    return `<div>${parts.join('')}</div>`;
   }
 
   // Stats
@@ -831,17 +882,19 @@
         copyYearBtn.textContent = '复制今年';
         copyYearBtn.onclick = () => {
           const md = buildCompletedMarkdown('year', true);
-          copyText(md, '已复制今年所有已完成项！');
+          const html = buildCompletedHtml('year', true);
+          copyRichText(md, html, '已复制今年所有已完成项！');
         };
         actionsEl.appendChild(copyYearBtn);
 
         const copyTodayBtn = document.createElement('button');
         copyTodayBtn.className = 'col-action-btn';
-        copyTodayBtn.title = '一键复制今日日报（Markdown 格式）';
+        copyTodayBtn.title = '一键复制今日已完成（带序号与小字说明）';
         copyTodayBtn.textContent = '复制今日';
         copyTodayBtn.onclick = () => {
           const md = buildCompletedMarkdown('today', true);
-          copyText(md, '已复制今日日报！');
+          const html = buildCompletedHtml('today', true);
+          copyRichText(md, html, '已复制今日已完成清单！');
         };
         actionsEl.appendChild(copyTodayBtn);
 
@@ -1684,7 +1737,9 @@
   els.reportAllBoardsCheck.addEventListener('change', renderReviewModal);
 
   els.copyReportBtn.addEventListener('click', () => {
-    copyText(els.reportOutput.value, '已复制 Markdown 报告！');
+    const plain = els.reportOutput.value;
+    const html = buildCompletedHtml(ui.reportScope, els.reportAllBoardsCheck.checked);
+    copyRichText(plain, html, '已复制带格式清单！');
   });
 
   els.rolloverBtn.addEventListener('click', () => {
