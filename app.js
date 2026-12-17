@@ -2326,6 +2326,77 @@
     return htmlParts.join('');
   }
 
+  function extractEnglishSentence(item) {
+    const title = String(item.title || '');
+    const summary = String(item.summary || '');
+    const isEnglishCard = /英语|English/i.test(title);
+    // Try quoted English text first: "..." or “...”
+    const quoteMatch = summary.match(/["“]([A-Za-z][A-Za-z0-9\s,'’.;:!?-]{6,})["”]/);
+    if (quoteMatch) return quoteMatch[1].trim();
+    if (!isEnglishCard) return '';
+    // Fallback: first line that is mostly English letters
+    for (const rawLine of summary.split(/\r?\n/)) {
+      const cleaned = rawLine.replace(/^[>\-*•\s]+/, '').replace(/\s*[—–-]+\s*[A-Za-z.\s]+$/, '').trim();
+      const latinCount = (cleaned.match(/[A-Za-z]/g) || []).length;
+      if (latinCount >= 12 && latinCount / Math.max(1, cleaned.length) > 0.5) {
+        return cleaned;
+      }
+    }
+    return '';
+  }
+
+  let activeSpeechBtn = null;
+  function pickEnglishVoice() {
+    if (!('speechSynthesis' in window)) return null;
+    const voices = window.speechSynthesis.getVoices() || [];
+    const preferred = ['Samantha', 'Daniel', 'Karen', 'Alex', 'Google US English', 'Google UK English Female'];
+    for (const name of preferred) {
+      const found = voices.find(v => v.name.includes(name));
+      if (found) return found;
+    }
+    return voices.find(v => /^en[-_](US|GB)/i.test(v.lang)) || voices.find(v => /^en/i.test(v.lang)) || null;
+  }
+
+  function stopEnglishSpeech() {
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    if (activeSpeechBtn) {
+      activeSpeechBtn.classList.remove('playing');
+      activeSpeechBtn = null;
+    }
+  }
+
+  function speakEnglish(text, rate = 1.0, btnEl = null) {
+    if (!('speechSynthesis' in window)) {
+      showToast('当前浏览器不支持语音朗读');
+      return;
+    }
+    const wasSameBtn = activeSpeechBtn === btnEl && window.speechSynthesis.speaking;
+    stopEnglishSpeech();
+    if (wasSameBtn) return;
+
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = 'en-US';
+    utter.rate = rate;
+    const voice = pickEnglishVoice();
+    if (voice) utter.voice = voice;
+
+    if (btnEl) {
+      activeSpeechBtn = btnEl;
+      btnEl.classList.add('playing');
+    }
+    utter.onend = () => {
+      if (btnEl) btnEl.classList.remove('playing');
+      if (activeSpeechBtn === btnEl) activeSpeechBtn = null;
+    };
+    utter.onerror = () => {
+      if (btnEl) btnEl.classList.remove('playing');
+      if (activeSpeechBtn === btnEl) activeSpeechBtn = null;
+    };
+    window.speechSynthesis.speak(utter);
+  }
+
   function extractNewsDateKey(item) {
     const m = String(item.title || '').match(/(20\d{2}-\d{2}-\d{2})/);
     if (m) return m[1];
@@ -2424,6 +2495,40 @@
           sum.className = 'news-item-summary';
           sum.innerHTML = renderNewsMarkdown(item.summary);
           card.appendChild(sum);
+        }
+
+        const englishText = extractEnglishSentence(item);
+        if (englishText) {
+          const speechBar = document.createElement('div');
+          speechBar.className = 'news-speech-bar';
+
+          const normalBtn = document.createElement('button');
+          normalBtn.type = 'button';
+          normalBtn.className = 'news-speech-btn';
+          normalBtn.textContent = '🔊 正常朗读';
+          normalBtn.onclick = () => speakEnglish(englishText, 0.98, normalBtn);
+
+          const slowBtn = document.createElement('button');
+          slowBtn.type = 'button';
+          slowBtn.className = 'news-speech-btn';
+          slowBtn.textContent = '🐢 慢速跟读';
+          slowBtn.onclick = () => speakEnglish(englishText, 0.72, slowBtn);
+
+          const stopBtn = document.createElement('button');
+          stopBtn.type = 'button';
+          stopBtn.className = 'news-speech-btn';
+          stopBtn.textContent = '⏹ 停止';
+          stopBtn.onclick = stopEnglishSpeech;
+
+          const hint = document.createElement('span');
+          hint.className = 'news-speech-hint';
+          hint.textContent = '支持跟读练发音';
+
+          speechBar.appendChild(normalBtn);
+          speechBar.appendChild(slowBtn);
+          speechBar.appendChild(stopBtn);
+          speechBar.appendChild(hint);
+          card.appendChild(speechBar);
         }
 
         const footer = document.createElement('div');
@@ -2559,6 +2664,7 @@
   }
 
   function closeNewsDrawer() {
+    stopEnglishSpeech();
     els.newsDrawerBackdrop.hidden = true;
   }
 
