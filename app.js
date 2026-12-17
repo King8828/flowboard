@@ -209,6 +209,7 @@
       subtasks: Array.isArray(t.subtasks) ? t.subtasks : [],
       pomodoros: Number(t.pomodoros) || 0,
       estPomodoros: Number(t.estPomodoros) || 0,
+      deferredDate: t.deferredDate || '',
       createdAt: t.createdAt || Date.now(),
       completedAt: t.completedAt || null
     });
@@ -1244,22 +1245,58 @@
     render();
   }
 
+  function isTodayWeekday() {
+    const day = new Date().getDay();
+    return day >= 1 && day <= 5;
+  }
+
+  function autoPromoteDueTasks(silent = false) {
+    const today = todayISO();
+    const weekdayNow = isTodayWeekday();
+    let promoted = 0;
+
+    state.tasks.forEach(task => {
+      if (task.column !== 'backlog') return;
+      if (task.deferredDate === today) return;
+
+      const dueReached = Boolean(task.due && task.due <= today);
+      const recurringDueToday =
+        !task.due &&
+        (task.recurrence === 'daily' || (task.recurrence === 'weekdays' && weekdayNow));
+
+      if (dueReached || recurringDueToday) {
+        task.column = 'today';
+        if (!task.due) task.due = today;
+        task.deferredDate = '';
+        promoted++;
+      }
+    });
+
+    if (promoted > 0) {
+      saveState();
+      if (!silent) showToast(`已自动将 ${promoted} 项今日到期任务移入「今日聚焦」`);
+    }
+    return promoted;
+  }
+
   function spawnRecurringNext(completedTask) {
     if (!completedTask.recurrence || completedTask.recurrence === 'none') return;
     const nextDue = nextRecurrenceDate(completedTask.due || todayISO(), completedTask.recurrence);
+    const today = todayISO();
     const nextTask = {
       ...completedTask,
       id: createId(),
-      column: completedTask.recurrence === 'daily' || completedTask.recurrence === 'weekdays' ? 'today' : 'backlog',
+      column: nextDue <= today ? 'today' : 'backlog',
       due: nextDue,
       mit: false,
+      deferredDate: '',
       pomodoros: 0,
       subtasks: (completedTask.subtasks || []).map(s => ({ ...s, id: createId('s'), done: false })),
       createdAt: Date.now(),
       completedAt: null
     };
     state.tasks.unshift(nextTask);
-    showToast(`周期任务已生成下一次 (${nextDue})`);
+    showToast(`周期任务已生成下一次 (${nextDue})，到期自动进入今日聚焦`);
   }
 
   function moveTask(taskId, targetColumn, beforeTaskId = null) {
@@ -1269,6 +1306,12 @@
     const [task] = state.tasks.splice(idx, 1);
     const prevCol = task.column;
     task.column = targetColumn;
+
+    if (targetColumn === 'backlog' && prevCol !== 'backlog') {
+      task.deferredDate = todayISO();
+    } else if (targetColumn !== 'backlog') {
+      task.deferredDate = '';
+    }
 
     if (targetColumn === 'done' && prevCol !== 'done') {
       task.completedAt = Date.now();
@@ -1425,8 +1468,19 @@
       estPomodoros: Math.max(0, Number(els.taskEstPomoInput.value) || 0),
       tags: Array.from(new Set(tags)),
       desc: els.taskDescInput.value.trim(),
-      subtasks: ui.editingSubtasks
+      subtasks: ui.editingSubtasks,
+      deferredDate: ''
     };
+
+    if (
+      payload.column === 'backlog' &&
+      ((payload.due && payload.due <= todayISO()) ||
+        (!payload.due &&
+          (payload.recurrence === 'daily' || (payload.recurrence === 'weekdays' && isTodayWeekday()))))
+    ) {
+      payload.column = 'today';
+      if (!payload.due) payload.due = todayISO();
+    }
 
     if (id) {
       const task = state.tasks.find(t => t.id === id);
@@ -2001,7 +2055,8 @@
           mergeIncomingNews(Array.isArray(parsedNews) ? parsedNews : parsedNews.items || []);
         } catch {}
       }
-      saveState(true);
+      const promotedAfterPull = autoPromoteDueTasks(true);
+      if (promotedAfterPull === 0) saveState(true);
       applyTheme();
       render();
       syncConfig.lastSyncAt = Date.now();
@@ -2113,13 +2168,30 @@
     }
   });
 
-  // Auto-pull when returning to tab (throttled to 15s)
+  // Auto-pull & auto-promote when returning to tab
+  let lastCheckedDate = todayISO();
+  function checkDateRollover() {
+    const today = todayISO();
+    if (today !== lastCheckedDate) {
+      lastCheckedDate = today;
+      renderDate();
+    }
+    if (autoPromoteDueTasks(false) > 0) {
+      render();
+    }
+  }
+
+  setInterval(checkDateRollover, 60000);
+
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && syncConfig.token && syncConfig.gistId) {
-      const now = Date.now();
-      if (now - lastAutoPullAt > 15000) {
-        lastAutoPullAt = now;
-        pullFromGist({ force: false, silent: true });
+    if (document.visibilityState === 'visible') {
+      checkDateRollover();
+      if (syncConfig.token && syncConfig.gistId) {
+        const now = Date.now();
+        if (now - lastAutoPullAt > 15000) {
+          lastAutoPullAt = now;
+          pullFromGist({ force: false, silent: true });
+        }
       }
     }
   });
@@ -2650,6 +2722,7 @@
   renderDate();
   updateClockDisplay();
   updateCloudSyncUI();
+  autoPromoteDueTasks(false);
   render();
   if (syncConfig.token && syncConfig.gistId) {
     lastAutoPullAt = Date.now();
