@@ -1281,12 +1281,12 @@
 
   function spawnRecurringNext(completedTask) {
     if (!completedTask.recurrence || completedTask.recurrence === 'none') return;
-    const nextDue = nextRecurrenceDate(completedTask.due || todayISO(), completedTask.recurrence);
     const today = todayISO();
+    const nextDue = nextRecurrenceDate(today, completedTask.recurrence);
     const nextTask = {
       ...completedTask,
       id: createId(),
-      column: nextDue <= today ? 'today' : 'backlog',
+      column: 'backlog',
       due: nextDue,
       mit: false,
       deferredDate: '',
