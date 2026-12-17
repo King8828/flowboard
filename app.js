@@ -50,7 +50,11 @@
     } else if (recurrence === 'weekly') {
       d.setDate(d.getDate() + 7);
     } else if (recurrence === 'monthly') {
+      const origDay = d.getDate();
+      d.setDate(1);
       d.setMonth(d.getMonth() + 1);
+      const maxDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+      d.setDate(Math.min(origDay, maxDay));
     }
     return toISODate(d);
   }
@@ -317,7 +321,10 @@
     syncToLocalFile();
     if (!skipCloudPush && syncConfig.token && syncConfig.gistId) {
       clearTimeout(cloudPushTimer);
-      cloudPushTimer = setTimeout(() => pushToGist(true), 1500);
+      cloudPushTimer = setTimeout(() => {
+        cloudPushTimer = null;
+        pushToGist(true);
+      }, 800);
     }
   }
 
@@ -1283,6 +1290,19 @@
     if (!completedTask.recurrence || completedTask.recurrence === 'none') return;
     const today = todayISO();
     const nextDue = nextRecurrenceDate(today, completedTask.recurrence);
+
+    // Prevent duplicate spawn if user unchecks and re-checks the same recurring task
+    const alreadyExists = state.tasks.some(
+      t =>
+        t.id !== completedTask.id &&
+        t.column !== 'done' &&
+        t.boardId === completedTask.boardId &&
+        t.title === completedTask.title &&
+        t.recurrence === completedTask.recurrence &&
+        t.due === nextDue
+    );
+    if (alreadyExists) return;
+
     const nextTask = {
       ...completedTask,
       id: createId(),
@@ -1850,10 +1870,10 @@
         row.className = 'archive-item';
         row.innerHTML = `
           <div class="archive-item-main">
-            <div class="archive-item-title">${t.title}</div>
-            <div class="archive-item-meta">[${boardNameById(t.boardId)}] ${
+            <div class="archive-item-title">${escapeHtml(t.title)}</div>
+            <div class="archive-item-meta">[${escapeHtml(boardNameById(t.boardId))}] ${
           t.pomodoros ? `🍅 ${t.pomodoros} · ` : ''
-        }${(t.tags || []).map(x => '#' + x).join(' ')}</div>
+        }${(t.tags || []).map(x => '#' + escapeHtml(x)).join(' ')}</div>
           </div>
         `;
         const restoreBtn = document.createElement('button');
@@ -1886,7 +1906,9 @@
   });
   els.archiveSearchInput.addEventListener('input', renderArchiveModal);
   els.copyYearArchiveBtn.addEventListener('click', () => {
-    copyText(buildCompletedMarkdown('year', true), '已复制今年所有已完成项！');
+    const md = buildCompletedMarkdown('year', true);
+    const html = buildCompletedHtml('year', true);
+    copyRichText(md, html, '已复制今年所有已完成项！');
   });
 
   // View Switcher, Search, Filters
@@ -2172,11 +2194,18 @@
   let lastCheckedDate = todayISO();
   function checkDateRollover() {
     const today = todayISO();
+    let changed = false;
     if (today !== lastCheckedDate) {
       lastCheckedDate = today;
+      state.focusMinutesToday = 0;
+      state.focusDate = today;
       renderDate();
+      changed = true;
     }
     if (autoPromoteDueTasks(false) > 0) {
+      changed = true;
+    }
+    if (changed) {
       render();
     }
   }
@@ -2184,15 +2213,25 @@
   setInterval(checkDateRollover, 60000);
 
   document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      // Flush any pending cloud push immediately before tab suspends
+      if (cloudPushTimer && syncConfig.token && syncConfig.gistId) {
+        clearTimeout(cloudPushTimer);
+        cloudPushTimer = null;
+        pushToGist(true);
+      }
+      return;
+    }
     if (document.visibilityState === 'visible') {
-      checkDateRollover();
       if (syncConfig.token && syncConfig.gistId) {
         const now = Date.now();
         if (now - lastAutoPullAt > 15000) {
           lastAutoPullAt = now;
-          pullFromGist({ force: false, silent: true });
+          pullFromGist({ force: false, silent: true }).finally(() => checkDateRollover());
+          return;
         }
       }
+      checkDateRollover();
     }
   });
 
@@ -2722,12 +2761,16 @@
   renderDate();
   updateClockDisplay();
   updateCloudSyncUI();
-  autoPromoteDueTasks(false);
-  render();
   if (syncConfig.token && syncConfig.gistId) {
+    render();
     lastAutoPullAt = Date.now();
-    pullFromGist({ force: false, silent: true });
-  } else if (state.newsFeedUrl) {
-    refreshNews(true);
+    // Pull cloud state FIRST before promoting due tasks to avoid overwriting newer changes from other devices
+    pullFromGist({ force: false, silent: true }).finally(() => {
+      if (autoPromoteDueTasks(false) > 0) render();
+    });
+  } else {
+    autoPromoteDueTasks(false);
+    render();
+    if (state.newsFeedUrl) refreshNews(true);
   }
 })();
