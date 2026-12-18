@@ -2346,18 +2346,74 @@
   }
 
   let activeSpeechBtn = null;
-  function pickEnglishVoice() {
-    if (!('speechSynthesis' in window)) return null;
-    const voices = window.speechSynthesis.getVoices() || [];
-    const preferred = ['Samantha', 'Daniel', 'Karen', 'Alex', 'Google US English', 'Google UK English Female'];
+  let cachedVoices = [];
+  let speechStartTimer = null;
+
+  function loadVoicesList() {
+    if (!('speechSynthesis' in window)) return [];
+    const list = window.speechSynthesis.getVoices() || [];
+    if (list.length > 0) cachedVoices = list;
+    return cachedVoices;
+  }
+
+  if ('speechSynthesis' in window) {
+    loadVoicesList();
+    if (typeof window.speechSynthesis.addEventListener === 'function') {
+      window.speechSynthesis.addEventListener('voiceschanged', loadVoicesList);
+    } else {
+      window.speechSynthesis.onvoiceschanged = loadVoicesList;
+    }
+  }
+
+  function ensureVoicesLoaded(timeoutMs = 400) {
+    const existing = loadVoicesList();
+    if (existing.length > 0 || !('speechSynthesis' in window)) {
+      return Promise.resolve(existing);
+    }
+    return new Promise(resolve => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        resolve(loadVoicesList());
+      };
+      const timerId = setTimeout(finish, timeoutMs);
+      const onChange = () => {
+        if (loadVoicesList().length > 0) {
+          clearTimeout(timerId);
+          finish();
+        }
+      };
+      if (typeof window.speechSynthesis.addEventListener === 'function') {
+        window.speechSynthesis.addEventListener('voiceschanged', onChange, { once: true });
+      }
+    });
+  }
+
+  function pickEnglishVoice(voices) {
+    const list = voices && voices.length ? voices : loadVoicesList();
+    const novelty = /Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Good News|Jester|Organ|Superstar|Trinoids|Whisper|Wobble|Zarvox/i;
+    const cleanEn = list.filter(v => /^en[-_]/i.test(v.lang) && !novelty.test(v.name));
+    const preferred = [
+      'Samantha',
+      'Google US English',
+      'Daniel',
+      'Karen',
+      'Moira',
+      'Alex',
+      'Google UK English Female',
+      'Google UK English Male'
+    ];
     for (const name of preferred) {
-      const found = voices.find(v => v.name.includes(name));
+      const found = cleanEn.find(v => v.name.includes(name));
       if (found) return found;
     }
-    return voices.find(v => /^en[-_](US|GB)/i.test(v.lang)) || voices.find(v => /^en/i.test(v.lang)) || null;
+    return cleanEn.find(v => /^en[-_]US/i.test(v.lang)) || cleanEn[0] || list.find(v => /^en/i.test(v.lang)) || null;
   }
 
   function stopEnglishSpeech() {
+    clearTimeout(speechStartTimer);
+    speechStartTimer = null;
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
@@ -2367,34 +2423,48 @@
     }
   }
 
-  function speakEnglish(text, rate = 1.0, btnEl = null) {
+  async function speakEnglish(text, rate = 1.0, btnEl = null) {
     if (!('speechSynthesis' in window)) {
       showToast('当前浏览器不支持语音朗读');
       return;
     }
-    const wasSameBtn = activeSpeechBtn === btnEl && window.speechSynthesis.speaking;
+    const wasSameBtn = activeSpeechBtn === btnEl && (window.speechSynthesis.speaking || speechStartTimer);
+    const needCancelDelay = window.speechSynthesis.speaking || window.speechSynthesis.pending;
     stopEnglishSpeech();
     if (wasSameBtn) return;
 
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = 'en-US';
-    utter.rate = rate;
-    const voice = pickEnglishVoice();
-    if (voice) utter.voice = voice;
+    const voices = await ensureVoicesLoaded(400);
+    const voice = pickEnglishVoice(voices);
 
-    if (btnEl) {
-      activeSpeechBtn = btnEl;
-      btnEl.classList.add('playing');
+    const startSpeak = () => {
+      speechStartTimer = null;
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = voice ? voice.lang : 'en-US';
+      utter.rate = rate;
+      utter.pitch = 1.0;
+      utter.volume = 1.0;
+      if (voice) utter.voice = voice;
+
+      if (btnEl) {
+        activeSpeechBtn = btnEl;
+        btnEl.classList.add('playing');
+      }
+      utter.onend = () => {
+        if (btnEl) btnEl.classList.remove('playing');
+        if (activeSpeechBtn === btnEl) activeSpeechBtn = null;
+      };
+      utter.onerror = () => {
+        if (btnEl) btnEl.classList.remove('playing');
+        if (activeSpeechBtn === btnEl) activeSpeechBtn = null;
+      };
+      window.speechSynthesis.speak(utter);
+    };
+
+    if (needCancelDelay) {
+      speechStartTimer = setTimeout(startSpeak, 80);
+    } else {
+      startSpeak();
     }
-    utter.onend = () => {
-      if (btnEl) btnEl.classList.remove('playing');
-      if (activeSpeechBtn === btnEl) activeSpeechBtn = null;
-    };
-    utter.onerror = () => {
-      if (btnEl) btnEl.classList.remove('playing');
-      if (activeSpeechBtn === btnEl) activeSpeechBtn = null;
-    };
-    window.speechSynthesis.speak(utter);
   }
 
   function extractNewsDateKey(item) {
