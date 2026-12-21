@@ -293,15 +293,16 @@
   function loadSyncConfig() {
     try {
       const raw = localStorage.getItem(SYNC_CONFIG_KEY);
-      if (!raw) return { token: '', gistId: '', lastSyncAt: 0 };
+      if (!raw) return { token: '', gistId: '', lastSyncAt: 0, lastRemoteUpdatedAt: 0 };
       const parsed = JSON.parse(raw);
       return {
         token: parsed.token || '',
         gistId: parsed.gistId || '',
-        lastSyncAt: Number(parsed.lastSyncAt) || 0
+        lastSyncAt: Number(parsed.lastSyncAt) || 0,
+        lastRemoteUpdatedAt: Number(parsed.lastRemoteUpdatedAt) || 0
       };
     } catch {
-      return { token: '', gistId: '', lastSyncAt: 0 };
+      return { token: '', gistId: '', lastSyncAt: 0, lastRemoteUpdatedAt: 0 };
     }
   }
 
@@ -2033,18 +2034,73 @@
     return data.id;
   }
 
+  function mergeRemoteAndLocal(remote, local, baseSyncTs) {
+    // Remote is authoritative for tasks that existed before baseSyncTs (prevents resurrecting archived/done tasks).
+    // Any brand-new local tasks created after baseSyncTs are preserved and prepended.
+    const remoteArchiveIds = new Set((remote.archive || []).map(a => a.id));
+    const remoteTaskMap = new Map((remote.tasks || []).map(t => [t.id, t]));
+
+    const mergedTasks = [...(remote.tasks || [])];
+    const addedLocal = [];
+    (local.tasks || []).forEach(lt => {
+      if (remoteArchiveIds.has(lt.id)) return; // Already archived on other device
+      if (!remoteTaskMap.has(lt.id) && (lt.createdAt || 0) > baseSyncTs) {
+        addedLocal.push(lt);
+      }
+    });
+
+    const mergedArchiveMap = new Map((remote.archive || []).map(a => [a.id, a]));
+    (local.archive || []).forEach(la => {
+      if (!mergedArchiveMap.has(la.id) && (la.completedAt || la.createdAt || 0) > baseSyncTs) {
+        mergedArchiveMap.set(la.id, la);
+      }
+    });
+
+    const merged = {
+      ...remote,
+      tasks: [...addedLocal, ...mergedTasks],
+      archive: Array.from(mergedArchiveMap.values()),
+      updatedAt: Date.now()
+    };
+    return merged;
+  }
+
   async function pushToGist(silent = false) {
     if (!syncConfig.token || !syncConfig.gistId) {
       if (!silent) showToast('请先填写 Token 并保存配置');
       return false;
     }
     try {
+      // Pre-push safety check: if >20s since last sync, verify remote hasn't been updated by another device
+      const now = Date.now();
+      if (now - (syncConfig.lastSyncAt || 0) > 20000) {
+        try {
+          const gist = await gistRequest(`https://api.github.com/gists/${syncConfig.gistId}`, 'GET');
+          const file = gist.files && gist.files[GIST_FILENAME];
+          if (file && file.content) {
+            const remote = normalizeState(JSON.parse(file.content));
+            const knownRemote = syncConfig.lastRemoteUpdatedAt || 0;
+            if ((remote.updatedAt || 0) > knownRemote && knownRemote > 0) {
+              const localNews = state.news;
+              state = mergeRemoteAndLocal(remote, state, knownRemote);
+              mergeIncomingNews(localNews);
+              saveState(true);
+              applyTheme();
+              render();
+            }
+          }
+        } catch {
+          // Proceed with push if pre-check fails
+        }
+      }
+
       await gistRequest(`https://api.github.com/gists/${syncConfig.gistId}`, 'PATCH', {
         files: {
           [GIST_FILENAME]: { content: JSON.stringify(state, null, 2) }
         }
       });
       syncConfig.lastSyncAt = Date.now();
+      syncConfig.lastRemoteUpdatedAt = state.updatedAt;
       saveSyncConfig();
       updateCloudSyncUI();
       if (!silent) showToast('已推送最新数据到云端 ☁️');
@@ -2090,6 +2146,7 @@
           showToast(`收到 ${newsMerged} 条新推送资讯 📰`);
         }
         syncConfig.lastSyncAt = Date.now();
+        syncConfig.lastRemoteUpdatedAt = Math.max(syncConfig.lastRemoteUpdatedAt || 0, remote.updatedAt || 0);
         saveSyncConfig();
         updateCloudSyncUI();
         if (!silent && newsMerged === 0) showToast('本地已是最新数据');
@@ -2111,6 +2168,7 @@
       applyTheme();
       render();
       syncConfig.lastSyncAt = Date.now();
+      syncConfig.lastRemoteUpdatedAt = remote.updatedAt || Date.now();
       saveSyncConfig();
       updateCloudSyncUI();
       if (!silent) showToast('已从云端拉取最新数据 ☁️');
