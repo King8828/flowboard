@@ -1286,6 +1286,34 @@
     return promoted;
   }
 
+  function autoArchivePastDoneTasks(silent = false) {
+    const today = todayISO();
+    const toArchive = [];
+    const remaining = [];
+
+    state.tasks.forEach(task => {
+      if (task.column === 'done') {
+        const doneDate = toISODate(task.completedAt || task.createdAt || Date.now());
+        if (doneDate < today) {
+          if (!task.completedAt) task.completedAt = Date.now() - 86400000;
+          toArchive.push(task);
+          return;
+        }
+      }
+      remaining.push(task);
+    });
+
+    if (toArchive.length > 0) {
+      const existingIds = new Set(state.archive.map(a => a.id));
+      const uniqueNew = toArchive.filter(t => !existingIds.has(t.id));
+      state.archive.unshift(...uniqueNew);
+      state.tasks = remaining;
+      saveState();
+      if (!silent) showToast(`已自动归档 ${toArchive.length} 项往日已完成任务`);
+    }
+    return toArchive.length;
+  }
+
   function spawnRecurringNext(completedTask) {
     if (!completedTask.recurrence || completedTask.recurrence === 'none') return;
     const today = todayISO();
@@ -2078,7 +2106,8 @@
         } catch {}
       }
       const promotedAfterPull = autoPromoteDueTasks(true);
-      if (promotedAfterPull === 0) saveState(true);
+      const archivedAfterPull = autoArchivePastDoneTasks(true);
+      if (promotedAfterPull === 0 && archivedAfterPull === 0) saveState(true);
       applyTheme();
       render();
       syncConfig.lastSyncAt = Date.now();
@@ -2203,6 +2232,9 @@
       changed = true;
     }
     if (autoPromoteDueTasks(false) > 0) {
+      changed = true;
+    }
+    if (autoArchivePastDoneTasks(false) > 0) {
       changed = true;
     }
     if (changed) {
@@ -2940,12 +2972,15 @@
   if (syncConfig.token && syncConfig.gistId) {
     render();
     lastAutoPullAt = Date.now();
-    // Pull cloud state FIRST before promoting due tasks to avoid overwriting newer changes from other devices
+    // Pull cloud state FIRST before promoting due tasks or archiving past done items
     pullFromGist({ force: false, silent: true }).finally(() => {
-      if (autoPromoteDueTasks(false) > 0) render();
+      const p = autoPromoteDueTasks(false);
+      const a = autoArchivePastDoneTasks(false);
+      if (p > 0 || a > 0) render();
     });
   } else {
     autoPromoteDueTasks(false);
+    autoArchivePastDoneTasks(false);
     render();
     if (state.newsFeedUrl) refreshNews(true);
   }
