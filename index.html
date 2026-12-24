@@ -105,7 +105,7 @@
       <!-- View Switcher -->
       <div class="segmented" id="viewSwitcher" role="tablist">
         <button class="seg-btn active" data-view="kanban">看板视图</button>
-        <button class="seg-btn" data-view="matrix">四象限</button>
+        <button class="seg-btn" data-view="okr">月度 OKR</button>
       </div>
 
       <div class="search-wrap">
@@ -135,9 +135,33 @@
       </div>
     </section>
 
-    <!-- Main Workspace (Kanban or Matrix) -->
+    <!-- Main Workspace (Kanban or Monthly OKR) -->
     <main class="board" id="board" aria-label="任务看板"></main>
-    <main class="matrix" id="matrix" hidden aria-label="四象限视图"></main>
+    <main class="okr-view" id="okrView" hidden aria-label="月度 OKR">
+      <div class="okr-topbar">
+        <div class="okr-month-nav">
+          <button class="icon-btn" id="okrPrevMonthBtn" title="上个月">‹</button>
+          <h2 class="okr-month-title" id="okrMonthTitle">2026年12月</h2>
+          <button class="icon-btn" id="okrNextMonthBtn" title="下个月">›</button>
+          <button class="btn btn-ghost btn-sm" id="okrThisMonthBtn">本月</button>
+        </div>
+
+        <div class="okr-summary-strip" id="okrSummaryStrip">
+          <div class="okr-overall-label">本月总达成率 <strong id="okrOverallPct">0%</strong></div>
+          <div class="progress-track okr-overall-track">
+            <div class="progress-fill" id="okrOverallBar" style="width:0%"></div>
+          </div>
+          <span class="badge" id="okrCountBadge">0 O · 0 KR</span>
+        </div>
+
+        <div class="okr-topbar-actions">
+          <button class="btn btn-ghost btn-sm" id="copyOkrBtn">复制本月 OKR</button>
+          <button class="btn btn-primary btn-sm" id="newOkrBtn">+ 新增目标 (O)</button>
+        </div>
+      </div>
+
+      <div class="okr-grid" id="okrGrid"></div>
+    </main>
   </div>
 
   <!-- Zen Focus Mode Overlay -->
@@ -444,6 +468,64 @@
       <!-- News List -->
       <div class="news-list" id="newsList"></div>
     </aside>
+  </div>
+
+  <!-- OKR Create / Edit Modal -->
+  <div class="modal-backdrop" id="okrModalBackdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="okrModalTitle">
+      <div class="modal-header">
+        <h2 id="okrModalTitle">新增月度目标 (O)</h2>
+        <button class="icon-btn" id="closeOkrModalBtn" aria-label="关闭">&times;</button>
+      </div>
+
+      <form id="okrForm" class="modal-body">
+        <input type="hidden" id="okrIdInput" />
+
+        <div class="form-row form-row-2">
+          <div class="form-group">
+            <label for="okrMonthInput">所属月份</label>
+            <input type="month" id="okrMonthInput" required />
+          </div>
+          <div class="form-group">
+            <label for="okrWeightInput">优先级</label>
+            <select id="okrWeightInput">
+              <option value="p0">核心目标</option>
+              <option value="p1" selected>重要目标</option>
+              <option value="p2">常规目标</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="okrTitleInput">目标 Objective (O) <span class="req">*</span></label>
+          <input type="text" id="okrTitleInput" required placeholder="例如：打通抖音矩阵内容生产与私域转化闭环" autocomplete="off" />
+        </div>
+
+        <div class="form-group">
+          <label for="okrNoteInput">核心思路 / 补充说明（可选）</label>
+          <textarea id="okrNoteInput" rows="2" placeholder="写下本月聚焦策略或关键注意事项..."></textarea>
+        </div>
+
+        <div class="form-group">
+          <label>关键结果 Key Results (KR)</label>
+          <div id="okrKrsEditor" class="subtasks-editor"></div>
+          <div class="okr-kr-add-row">
+            <input type="text" id="newKrTitleInput" placeholder="输入可量化的 KR，如：发布短视频" />
+            <input type="number" id="newKrTargetInput" min="1" value="100" title="目标值" placeholder="目标值" />
+            <input type="text" id="newKrUnitInput" value="%" title="单位" placeholder="单位" />
+            <button type="button" class="btn btn-ghost btn-sm" id="addKrBtn">添加</button>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-danger-ghost" id="deleteOkrBtn" hidden>删除目标</button>
+          <div class="modal-footer-right">
+            <button type="button" class="btn btn-ghost" id="cancelOkrBtn">取消</button>
+            <button type="submit" class="btn btn-primary">保存目标</button>
+          </div>
+        </div>
+      </form>
+    </div>
   </div>
 
   <!-- Shortcuts Modal -->
