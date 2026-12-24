@@ -38,6 +38,17 @@
     return toISODate(d);
   }
 
+  function currentMonthISO() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  }
+
+  function shiftMonthISO(monthStr, delta) {
+    const [y, m] = monthStr.split('-').map(Number);
+    const d = new Date(y, (m || 1) - 1 + delta, 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  }
+
   function nextRecurrenceDate(baseDateStr, recurrence) {
     const d = baseDateStr ? new Date(baseDateStr + 'T00:00:00') : new Date();
     if (recurrence === 'daily') {
@@ -79,6 +90,7 @@
       boards: defaultBoards(),
       activeBoardId: 'work',
       archive: [],
+      okrs: [],
       newsFeedUrl: '',
       news: [
         {
@@ -225,6 +237,26 @@
       focusDate: todayISO(),
       boards,
       activeBoardId,
+      okrs: Array.isArray(raw.okrs)
+        ? raw.okrs.map(o => ({
+            id: o.id || createId('okr'),
+            boardId: o.boardId || defaultBoardId,
+            month: o.month || currentMonthISO(),
+            title: o.title || '未命名目标',
+            note: o.note || '',
+            weight: o.weight || 'p1',
+            krs: Array.isArray(o.krs)
+              ? o.krs.map(k => ({
+                  id: k.id || createId('kr'),
+                  title: k.title || '',
+                  current: Number(k.current) || 0,
+                  target: Math.max(1, Number(k.target) || 100),
+                  unit: k.unit || '%'
+                }))
+              : [],
+            createdAt: o.createdAt || Date.now()
+          }))
+        : [],
       newsFeedUrl: typeof raw.newsFeedUrl === 'string' ? raw.newsFeedUrl : '',
       news: Array.isArray(raw.news) ? raw.news : base.news,
       updatedAt: Number(raw.updatedAt) || Date.now(),
@@ -253,7 +285,8 @@
         boards: state.boards,
         activeBoardId: state.activeBoardId,
         tasks: state.tasks,
-        archive: state.archive
+        archive: state.archive,
+        okrs: state.okrs
       })
     );
     if (undoStack.length > 30) undoStack.shift();
@@ -267,6 +300,7 @@
     state.activeBoardId = prev.activeBoardId;
     state.tasks = prev.tasks;
     state.archive = prev.archive;
+    state.okrs = prev.okrs || [];
     saveState();
     render();
     updateUndoBtn();
@@ -330,12 +364,14 @@
 
   // UI state
   const ui = {
-    view: 'kanban', // 'kanban' | 'matrix'
+    view: 'kanban', // 'kanban' | 'okr'
     search: '',
     priority: 'all', // 'all' | 'mit' | 'p0' | 'p1' | 'p2' | 'p3'
     tag: 'all',
     draggingId: null,
     editingSubtasks: [],
+    editingKrs: [],
+    okrMonth: currentMonthISO(),
     reportScope: 'today', // 'today' | 'week' | 'year'
     newsFilter: 'all' // 'all' | 'unread' | 'saved'
   };
@@ -359,7 +395,33 @@
     statWipPill: document.getElementById('statWipPill'),
     statFocus: document.getElementById('statFocus'),
     board: document.getElementById('board'),
-    matrix: document.getElementById('matrix'),
+    okrView: document.getElementById('okrView'),
+    okrPrevMonthBtn: document.getElementById('okrPrevMonthBtn'),
+    okrNextMonthBtn: document.getElementById('okrNextMonthBtn'),
+    okrThisMonthBtn: document.getElementById('okrThisMonthBtn'),
+    okrMonthTitle: document.getElementById('okrMonthTitle'),
+    okrOverallPct: document.getElementById('okrOverallPct'),
+    okrOverallBar: document.getElementById('okrOverallBar'),
+    okrCountBadge: document.getElementById('okrCountBadge'),
+    copyOkrBtn: document.getElementById('copyOkrBtn'),
+    newOkrBtn: document.getElementById('newOkrBtn'),
+    okrGrid: document.getElementById('okrGrid'),
+    okrModalBackdrop: document.getElementById('okrModalBackdrop'),
+    okrModalTitle: document.getElementById('okrModalTitle'),
+    closeOkrModalBtn: document.getElementById('closeOkrModalBtn'),
+    cancelOkrBtn: document.getElementById('cancelOkrBtn'),
+    deleteOkrBtn: document.getElementById('deleteOkrBtn'),
+    okrForm: document.getElementById('okrForm'),
+    okrIdInput: document.getElementById('okrIdInput'),
+    okrMonthInput: document.getElementById('okrMonthInput'),
+    okrWeightInput: document.getElementById('okrWeightInput'),
+    okrTitleInput: document.getElementById('okrTitleInput'),
+    okrNoteInput: document.getElementById('okrNoteInput'),
+    okrKrsEditor: document.getElementById('okrKrsEditor'),
+    newKrTitleInput: document.getElementById('newKrTitleInput'),
+    newKrTargetInput: document.getElementById('newKrTargetInput'),
+    newKrUnitInput: document.getElementById('newKrUnitInput'),
+    addKrBtn: document.getElementById('addKrBtn'),
     viewSwitcher: document.getElementById('viewSwitcher'),
     searchInput: document.getElementById('searchInput'),
     searchClearBtn: document.getElementById('searchClearBtn'),
@@ -847,9 +909,9 @@
 
   function renderWorkspace() {
     els.board.hidden = ui.view !== 'kanban';
-    els.matrix.hidden = ui.view !== 'matrix';
+    els.okrView.hidden = ui.view !== 'okr';
     if (ui.view === 'kanban') renderBoard();
-    else renderMatrix();
+    else renderOkrView();
   }
 
   // Render Kanban Board
@@ -981,68 +1043,405 @@
     });
   }
 
-  // Render Eisenhower Matrix View
-  function renderMatrix() {
-    els.matrix.innerHTML = '';
-    const activeTasks = currentBoardTasks().filter(t => t.column !== 'done' && matchesFilter(t));
+  // Monthly OKR View
+  function calcKrPct(kr) {
+    const target = Math.max(1, Number(kr.target) || 100);
+    const cur = Math.max(0, Number(kr.current) || 0);
+    return Math.min(100, Math.round((cur / target) * 100));
+  }
 
-    QUADRANTS.forEach(q => {
-      const qTasks = activeTasks.filter(t => t.priority === q.id).sort((a, b) => (b.mit ? 1 : 0) - (a.mit ? 1 : 0));
+  function calcOkrPct(okr) {
+    if (!okr.krs || okr.krs.length === 0) return 0;
+    const sum = okr.krs.reduce((acc, kr) => acc + calcKrPct(kr), 0);
+    return Math.round(sum / okr.krs.length);
+  }
 
-      const qEl = document.createElement('section');
-      qEl.className = 'quadrant';
+  function formatMonthLabel(monthStr) {
+    const [y, m] = monthStr.split('-');
+    return `${y}年${Number(m)}月`;
+  }
 
-      const header = document.createElement('div');
-      header.className = 'column-header';
-      header.innerHTML = `
-        <div class="column-title-wrap">
-          <span class="col-accent" style="background:${q.color}"></span>
-          <h2 class="column-title">${q.title}</h2>
-          <span class="quadrant-sub">${q.sub}</span>
-          <span class="column-count">${qTasks.length}</span>
-        </div>
-        <div class="column-actions"></div>
+  function currentMonthOkrs() {
+    return (state.okrs || []).filter(o => o.boardId === state.activeBoardId && o.month === ui.okrMonth);
+  }
+
+  function renderOkrView() {
+    els.okrMonthTitle.textContent = formatMonthLabel(ui.okrMonth);
+    const list = currentMonthOkrs().filter(o => {
+      if (!ui.search) return true;
+      const q = ui.search.toLowerCase();
+      const hay = `${o.title} ${o.note || ''} ${(o.krs || []).map(k => k.title).join(' ')}`.toLowerCase();
+      return hay.includes(q);
+    });
+
+    const totalKrs = list.reduce((acc, o) => acc + (o.krs ? o.krs.length : 0), 0);
+    const overallPct =
+      list.length === 0 ? 0 : Math.round(list.reduce((acc, o) => acc + calcOkrPct(o), 0) / list.length);
+
+    els.okrOverallPct.textContent = `${overallPct}%`;
+    els.okrOverallBar.style.width = `${overallPct}%`;
+    els.okrCountBadge.textContent = `${list.length} O · ${totalKrs} KR`;
+
+    els.okrGrid.innerHTML = '';
+    if (list.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'okr-empty';
+      empty.innerHTML = `
+        <div>${formatMonthLabel(ui.okrMonth)}「${escapeHtml(boardNameById(state.activeBoardId))}」还没有设定月度 OKR</div>
       `;
+      const btn = document.createElement('button');
+      btn.className = 'btn btn-primary';
+      btn.textContent = '+ 新增本月第一个目标 (O)';
+      btn.onclick = () => openOkrModal(null);
+      empty.appendChild(btn);
+      els.okrGrid.appendChild(empty);
+      return;
+    }
 
-      const addBtn = document.createElement('button');
-      addBtn.className = 'col-action-btn';
-      addBtn.textContent = '+';
-      addBtn.title = `在 ${q.title} 新建任务`;
-      addBtn.onclick = () => openTaskModal(null, 'today', q.id);
-      header.querySelector('.column-actions').appendChild(addBtn);
+    list.forEach((okr, idx) => {
+      const pct = calcOkrPct(okr);
+      const card = document.createElement('article');
+      card.className = `okr-card ${okr.weight || 'p1'}`;
 
-      qEl.appendChild(header);
+      const head = document.createElement('div');
+      head.className = 'okr-card-head';
+      head.innerHTML = `
+        <div class="okr-card-title-wrap">
+          <span class="okr-o-badge">O${idx + 1}</span>
+          <h3 class="okr-card-title">${escapeHtml(okr.title)}</h3>
+        </div>
+      `;
+      const editBtn = document.createElement('button');
+      editBtn.className = 'btn btn-ghost btn-sm';
+      editBtn.textContent = '编辑';
+      editBtn.onclick = () => openOkrModal(okr);
+      head.appendChild(editBtn);
+      card.appendChild(head);
 
-      const body = document.createElement('div');
-      body.className = 'column-body';
-      if (qTasks.length === 0) {
-        const empty = document.createElement('div');
-        empty.className = 'empty-state';
-        empty.textContent = '拖拽卡片到此象限以调整优先级';
-        body.appendChild(empty);
-      } else {
-        qTasks.forEach(task => body.appendChild(createCardElement(task, true)));
+      if (okr.note) {
+        const noteEl = document.createElement('div');
+        noteEl.className = 'okr-card-note';
+        noteEl.textContent = okr.note;
+        card.appendChild(noteEl);
       }
 
-      qEl.addEventListener('dragover', e => {
-        e.preventDefault();
-        qEl.classList.add('drag-over');
-      });
-      qEl.addEventListener('dragleave', e => {
-        if (!qEl.contains(e.relatedTarget)) qEl.classList.remove('drag-over');
-      });
-      qEl.addEventListener('drop', e => {
-        e.preventDefault();
-        qEl.classList.remove('drag-over');
-        const taskId = e.dataTransfer.getData('text/plain') || ui.draggingId;
-        if (!taskId) return;
-        setTaskPriority(taskId, q.id);
+      const prog = document.createElement('div');
+      prog.className = 'okr-card-progress';
+      prog.innerHTML = `
+        <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
+        <span>${pct}%</span>
+      `;
+      card.appendChild(prog);
+
+      const krList = document.createElement('div');
+      krList.className = 'okr-kr-list';
+
+      (okr.krs || []).forEach((kr, kIdx) => {
+        const krPct = calcKrPct(kr);
+        const step = kr.target >= 50 && kr.unit === '%' ? 10 : 1;
+
+        const row = document.createElement('div');
+        row.className = 'okr-kr-row';
+
+        const top = document.createElement('div');
+        top.className = 'okr-kr-top';
+        const titleEl = document.createElement('div');
+        titleEl.className = 'okr-kr-title';
+        titleEl.textContent = `KR${kIdx + 1} · ${kr.title}`;
+
+        const toTaskBtn = document.createElement('button');
+        toTaskBtn.className = 'col-action-btn copy-btn';
+        toTaskBtn.textContent = '+ 转任务';
+        toTaskBtn.title = '一键拆解到「今日聚焦」执行';
+        toTaskBtn.onclick = () => {
+          pushUndoSnapshot();
+          state.tasks.unshift({
+            id: createId(),
+            boardId: state.activeBoardId,
+            title: kr.title,
+            desc: `关联月度 OKR（${formatMonthLabel(okr.month)}）：${okr.title}`,
+            column: 'today',
+            priority: okr.weight || 'p1',
+            mit: false,
+            due: todayISO(),
+            recurrence: 'none',
+            tags: ['OKR'],
+            subtasks: [],
+            pomodoros: 0,
+            estPomodoros: 0,
+            deferredDate: '',
+            createdAt: Date.now(),
+            completedAt: null
+          });
+          saveState();
+          renderStats();
+          showToast('已拆解到「今日聚焦」');
+        };
+
+        top.appendChild(titleEl);
+        top.appendChild(toTaskBtn);
+        row.appendChild(top);
+
+        const controls = document.createElement('div');
+        controls.className = 'okr-kr-controls';
+
+        const minusBtn = document.createElement('button');
+        minusBtn.className = 'okr-step-btn';
+        minusBtn.textContent = '−';
+        minusBtn.onclick = () => {
+          kr.current = Math.max(0, (Number(kr.current) || 0) - step);
+          saveState();
+          renderOkrView();
+        };
+
+        const plusBtn = document.createElement('button');
+        plusBtn.className = 'okr-step-btn';
+        plusBtn.textContent = '+';
+        plusBtn.onclick = () => {
+          kr.current = Math.min(kr.target * 2, (Number(kr.current) || 0) + step);
+          saveState();
+          renderOkrView();
+        };
+
+        const range = document.createElement('input');
+        range.type = 'range';
+        range.className = 'okr-kr-range';
+        range.min = 0;
+        range.max = kr.target;
+        range.step = kr.target >= 50 && kr.unit === '%' ? 5 : 1;
+        range.value = Math.min(kr.target, kr.current);
+        range.oninput = () => {
+          kr.current = Number(range.value);
+          numEl.textContent = `${kr.current}/${kr.target}${kr.unit || ''}`;
+          pctEl.textContent = `${calcKrPct(kr)}%`;
+        };
+        range.onchange = () => {
+          saveState();
+          renderOkrView();
+        };
+
+        const numEl = document.createElement('span');
+        numEl.className = 'okr-kr-num';
+        numEl.textContent = `${kr.current}/${kr.target}${kr.unit || ''}`;
+
+        const pctEl = document.createElement('span');
+        pctEl.className = 'okr-kr-pct';
+        pctEl.textContent = `${krPct}%`;
+
+        controls.appendChild(minusBtn);
+        controls.appendChild(numEl);
+        controls.appendChild(plusBtn);
+        controls.appendChild(range);
+        controls.appendChild(pctEl);
+        row.appendChild(controls);
+
+        krList.appendChild(row);
       });
 
-      qEl.appendChild(body);
-      els.matrix.appendChild(qEl);
+      card.appendChild(krList);
+      els.okrGrid.appendChild(card);
     });
   }
+
+  function renderOkrKrsEditor() {
+    els.okrKrsEditor.innerHTML = '';
+    ui.editingKrs.forEach((kr, idx) => {
+      const row = document.createElement('div');
+      row.className = 'okr-kr-edit-row';
+
+      const titleIn = document.createElement('input');
+      titleIn.type = 'text';
+      titleIn.value = kr.title;
+      titleIn.placeholder = 'KR 描述';
+      titleIn.oninput = () => (ui.editingKrs[idx].title = titleIn.value);
+
+      const targetIn = document.createElement('input');
+      targetIn.type = 'number';
+      targetIn.min = 1;
+      targetIn.value = kr.target;
+      targetIn.oninput = () => (ui.editingKrs[idx].target = Math.max(1, Number(targetIn.value) || 1));
+
+      const unitIn = document.createElement('input');
+      unitIn.type = 'text';
+      unitIn.value = kr.unit || '%';
+      unitIn.oninput = () => (ui.editingKrs[idx].unit = unitIn.value.trim());
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'subtask-del';
+      delBtn.innerHTML = '&times;';
+      delBtn.onclick = () => {
+        ui.editingKrs.splice(idx, 1);
+        renderOkrKrsEditor();
+      };
+
+      row.appendChild(titleIn);
+      row.appendChild(targetIn);
+      row.appendChild(unitIn);
+      row.appendChild(delBtn);
+      els.okrKrsEditor.appendChild(row);
+    });
+  }
+
+  function addKrFromInput() {
+    const title = els.newKrTitleInput.value.trim();
+    if (!title) return;
+    const target = Math.max(1, Number(els.newKrTargetInput.value) || 100);
+    const unit = els.newKrUnitInput.value.trim() || '%';
+    ui.editingKrs.push({ id: createId('kr'), title, current: 0, target, unit });
+    els.newKrTitleInput.value = '';
+    renderOkrKrsEditor();
+    els.newKrTitleInput.focus();
+  }
+
+  function openOkrModal(okr = null) {
+    if (okr) {
+      els.okrModalTitle.textContent = '编辑月度目标 (O)';
+      els.okrIdInput.value = okr.id;
+      els.okrMonthInput.value = okr.month || ui.okrMonth;
+      els.okrWeightInput.value = okr.weight || 'p1';
+      els.okrTitleInput.value = okr.title;
+      els.okrNoteInput.value = okr.note || '';
+      els.deleteOkrBtn.hidden = false;
+      ui.editingKrs = (okr.krs || []).map(k => ({ ...k }));
+    } else {
+      els.okrModalTitle.textContent = '新增月度目标 (O)';
+      els.okrIdInput.value = '';
+      els.okrMonthInput.value = ui.okrMonth;
+      els.okrWeightInput.value = 'p1';
+      els.okrTitleInput.value = '';
+      els.okrNoteInput.value = '';
+      els.deleteOkrBtn.hidden = true;
+      ui.editingKrs = [];
+    }
+    els.newKrTitleInput.value = '';
+    els.newKrTargetInput.value = 100;
+    els.newKrUnitInput.value = '%';
+    renderOkrKrsEditor();
+    els.okrModalBackdrop.hidden = false;
+    setTimeout(() => els.okrTitleInput.focus(), 30);
+  }
+
+  function closeOkrModal() {
+    els.okrModalBackdrop.hidden = true;
+  }
+
+  els.okrPrevMonthBtn.addEventListener('click', () => {
+    ui.okrMonth = shiftMonthISO(ui.okrMonth, -1);
+    renderOkrView();
+  });
+  els.okrNextMonthBtn.addEventListener('click', () => {
+    ui.okrMonth = shiftMonthISO(ui.okrMonth, 1);
+    renderOkrView();
+  });
+  els.okrThisMonthBtn.addEventListener('click', () => {
+    ui.okrMonth = currentMonthISO();
+    renderOkrView();
+  });
+  els.newOkrBtn.addEventListener('click', () => openOkrModal(null));
+  els.closeOkrModalBtn.addEventListener('click', closeOkrModal);
+  els.cancelOkrBtn.addEventListener('click', closeOkrModal);
+  els.okrModalBackdrop.addEventListener('click', e => {
+    if (e.target === els.okrModalBackdrop) closeOkrModal();
+  });
+
+  els.addKrBtn.addEventListener('click', addKrFromInput);
+  els.newKrTitleInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addKrFromInput();
+    }
+  });
+
+  els.okrForm.addEventListener('submit', e => {
+    e.preventDefault();
+    const title = els.okrTitleInput.value.trim();
+    if (!title) return;
+    if (els.newKrTitleInput.value.trim()) addKrFromInput();
+
+    pushUndoSnapshot();
+    const id = els.okrIdInput.value;
+    const cleanKrs = ui.editingKrs
+      .map(k => ({
+        id: k.id || createId('kr'),
+        title: String(k.title || '').trim(),
+        current: Math.max(0, Number(k.current) || 0),
+        target: Math.max(1, Number(k.target) || 100),
+        unit: String(k.unit || '%').trim()
+      }))
+      .filter(k => k.title);
+
+    const payload = {
+      month: els.okrMonthInput.value || ui.okrMonth,
+      weight: els.okrWeightInput.value || 'p1',
+      title,
+      note: els.okrNoteInput.value.trim(),
+      krs: cleanKrs
+    };
+
+    if (id) {
+      const existing = state.okrs.find(o => o.id === id);
+      if (existing) Object.assign(existing, payload);
+      showToast('月度目标已更新');
+    } else {
+      state.okrs.push({
+        id: createId('okr'),
+        boardId: state.activeBoardId,
+        ...payload,
+        createdAt: Date.now()
+      });
+      showToast('已新增月度目标');
+    }
+
+    ui.okrMonth = payload.month;
+    saveState();
+    closeOkrModal();
+    renderOkrView();
+  });
+
+  els.deleteOkrBtn.addEventListener('click', () => {
+    const id = els.okrIdInput.value;
+    if (!id) return;
+    if (confirm('确定删除这个月度目标及全部 KR 吗？（可用 Cmd/Ctrl+Z 撤销）')) {
+      pushUndoSnapshot();
+      state.okrs = state.okrs.filter(o => o.id !== id);
+      saveState();
+      closeOkrModal();
+      renderOkrView();
+      showToast('月度目标已删除');
+    }
+  });
+
+  els.copyOkrBtn.addEventListener('click', () => {
+    const list = currentMonthOkrs();
+    if (list.length === 0) {
+      showToast('本月暂无 OKR 可复制');
+      return;
+    }
+    const label = `${formatMonthLabel(ui.okrMonth)} ${boardNameById(state.activeBoardId)} OKR`;
+    const plainLines = [label, ''];
+    const htmlParts = [`<div style="font-size:15px;font-weight:700;margin-bottom:8px;">${escapeHtml(label)}</div>`];
+
+    list.forEach((okr, i) => {
+      const pct = calcOkrPct(okr);
+      plainLines.push(`O${i + 1}. ${okr.title}（达成率 ${pct}%）`);
+      htmlParts.push(
+        `<div style="font-size:14px;font-weight:600;color:#1d1d1f;margin-top:6px;">O${i + 1}. ${escapeHtml(
+          okr.title
+        )}（达成率 ${pct}%）</div>`
+      );
+      (okr.krs || []).forEach((kr, j) => {
+        const kPct = calcKrPct(kr);
+        const line = `KR${j + 1}：${kr.title}（${kr.current}/${kr.target}${kr.unit || ''} · ${kPct}%）`;
+        plainLines.push(`   · ${line}`);
+        htmlParts.push(
+          `<div style="font-size:12px;color:#6e6e73;padding-left:18px;line-height:1.6;">· ${escapeHtml(line)}</div>`
+        );
+      });
+    });
+
+    copyRichText(plainLines.join('\n'), `<div>${htmlParts.join('')}</div>`, '已复制本月 OKR 进度！');
+  });
 
   function createCardElement(task, inMatrix = false) {
     const card = document.createElement('article');
@@ -2055,10 +2454,18 @@
       }
     });
 
+    const mergedOkrMap = new Map((remote.okrs || []).map(o => [o.id, o]));
+    (local.okrs || []).forEach(lo => {
+      if (!mergedOkrMap.has(lo.id) && (lo.createdAt || 0) > baseSyncTs) {
+        mergedOkrMap.set(lo.id, lo);
+      }
+    });
+
     const merged = {
       ...remote,
       tasks: [...addedLocal, ...mergedTasks],
       archive: Array.from(mergedArchiveMap.values()),
+      okrs: Array.from(mergedOkrMap.values()),
       updatedAt: Date.now()
     };
     return merged;
@@ -2972,6 +3379,7 @@
       if (!els.zenOverlay.hidden) closeZenMode();
       else if (!els.newsDrawerBackdrop.hidden) closeNewsDrawer();
       else if (!els.taskModalBackdrop.hidden) closeTaskModal();
+      else if (!els.okrModalBackdrop.hidden) closeOkrModal();
       else if (!els.reviewModalBackdrop.hidden) els.reviewModalBackdrop.hidden = true;
       else if (!els.archiveModalBackdrop.hidden) els.archiveModalBackdrop.hidden = true;
       else if (!els.syncModalBackdrop.hidden) closeSyncModal();
