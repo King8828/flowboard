@@ -419,6 +419,7 @@
     okrNoteInput: document.getElementById('okrNoteInput'),
     okrKrsEditor: document.getElementById('okrKrsEditor'),
     newKrTitleInput: document.getElementById('newKrTitleInput'),
+    newKrCurrentInput: document.getElementById('newKrCurrentInput'),
     newKrTargetInput: document.getElementById('newKrTargetInput'),
     newKrUnitInput: document.getElementById('newKrUnitInput'),
     addKrBtn: document.getElementById('addKrBtn'),
@@ -1044,6 +1045,21 @@
   }
 
   // Monthly OKR View
+  function formatNum(v) {
+    const n = Number(v) || 0;
+    return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(2)));
+  }
+
+  function formatKrGap(kr) {
+    const cur = Number(kr.current) || 0;
+    const target = Number(kr.target) || 0;
+    const unit = kr.unit || '';
+    const diff = Number((target - cur).toFixed(2));
+    if (diff > 0) return { text: `还差 ${formatNum(diff)}${unit}`, done: false };
+    if (diff === 0) return { text: '已达成 ✓', done: true };
+    return { text: `超额 +${formatNum(Math.abs(diff))}${unit} ✓`, done: true };
+  }
+
   function calcKrPct(kr) {
     const target = Math.max(1, Number(kr.target) || 100);
     const cur = Math.max(0, Number(kr.current) || 0);
@@ -1182,6 +1198,18 @@
         top.appendChild(toTaskBtn);
         row.appendChild(top);
 
+        // Current vs Target vs Gap strip
+        const unit = kr.unit || '';
+        const gapInfo = formatKrGap(kr);
+        const metrics = document.createElement('div');
+        metrics.className = 'okr-kr-metrics';
+        metrics.innerHTML = `
+          <span class="okr-metric-chip">当前 <strong class="kr-cur-val">${formatNum(kr.current)}${escapeHtml(unit)}</strong></span>
+          <span class="okr-metric-chip">目标 <strong>${formatNum(kr.target)}${escapeHtml(unit)}</strong></span>
+          <span class="okr-gap-badge ${gapInfo.done ? 'done' : ''}">${escapeHtml(gapInfo.text)}</span>
+        `;
+        row.appendChild(metrics);
+
         const controls = document.createElement('div');
         controls.className = 'okr-kr-controls';
 
@@ -1189,7 +1217,19 @@
         minusBtn.className = 'okr-step-btn';
         minusBtn.textContent = '−';
         minusBtn.onclick = () => {
-          kr.current = Math.max(0, (Number(kr.current) || 0) - step);
+          kr.current = Math.max(0, Number(((Number(kr.current) || 0) - step).toFixed(2)));
+          saveState();
+          renderOkrView();
+        };
+
+        const curInput = document.createElement('input');
+        curInput.type = 'number';
+        curInput.step = 'any';
+        curInput.className = 'okr-kr-cur-input';
+        curInput.title = '直接输入当前最新数据';
+        curInput.value = formatNum(kr.current);
+        curInput.onchange = () => {
+          kr.current = Math.max(0, Number(curInput.value) || 0);
           saveState();
           renderOkrView();
         };
@@ -1198,7 +1238,7 @@
         plusBtn.className = 'okr-step-btn';
         plusBtn.textContent = '+';
         plusBtn.onclick = () => {
-          kr.current = Math.min(kr.target * 2, (Number(kr.current) || 0) + step);
+          kr.current = Number(((Number(kr.current) || 0) + step).toFixed(2));
           saveState();
           renderOkrView();
         };
@@ -1208,11 +1248,19 @@
         range.className = 'okr-kr-range';
         range.min = 0;
         range.max = kr.target;
-        range.step = kr.target >= 50 && kr.unit === '%' ? 5 : 1;
+        range.step = kr.target >= 50 && kr.unit === '%' ? 5 : kr.target >= 100 ? Math.max(1, Math.round(kr.target / 100)) : 1;
         range.value = Math.min(kr.target, kr.current);
         range.oninput = () => {
           kr.current = Number(range.value);
-          numEl.textContent = `${kr.current}/${kr.target}${kr.unit || ''}`;
+          curInput.value = formatNum(kr.current);
+          const curValEl = metrics.querySelector('.kr-cur-val');
+          if (curValEl) curValEl.textContent = `${formatNum(kr.current)}${unit}`;
+          const g = formatKrGap(kr);
+          const gapEl = metrics.querySelector('.okr-gap-badge');
+          if (gapEl) {
+            gapEl.textContent = g.text;
+            gapEl.classList.toggle('done', g.done);
+          }
           pctEl.textContent = `${calcKrPct(kr)}%`;
         };
         range.onchange = () => {
@@ -1220,16 +1268,12 @@
           renderOkrView();
         };
 
-        const numEl = document.createElement('span');
-        numEl.className = 'okr-kr-num';
-        numEl.textContent = `${kr.current}/${kr.target}${kr.unit || ''}`;
-
         const pctEl = document.createElement('span');
         pctEl.className = 'okr-kr-pct';
         pctEl.textContent = `${krPct}%`;
 
         controls.appendChild(minusBtn);
-        controls.appendChild(numEl);
+        controls.appendChild(curInput);
         controls.appendChild(plusBtn);
         controls.appendChild(range);
         controls.appendChild(pctEl);
@@ -1255,11 +1299,20 @@
       titleIn.placeholder = 'KR 描述';
       titleIn.oninput = () => (ui.editingKrs[idx].title = titleIn.value);
 
+      const currentIn = document.createElement('input');
+      currentIn.type = 'number';
+      currentIn.step = 'any';
+      currentIn.value = formatNum(kr.current);
+      currentIn.title = '当前数据';
+      currentIn.oninput = () => (ui.editingKrs[idx].current = Math.max(0, Number(currentIn.value) || 0));
+
       const targetIn = document.createElement('input');
       targetIn.type = 'number';
-      targetIn.min = 1;
-      targetIn.value = kr.target;
-      targetIn.oninput = () => (ui.editingKrs[idx].target = Math.max(1, Number(targetIn.value) || 1));
+      targetIn.step = 'any';
+      targetIn.min = 0.01;
+      targetIn.value = formatNum(kr.target);
+      targetIn.title = '目标值';
+      targetIn.oninput = () => (ui.editingKrs[idx].target = Math.max(0.01, Number(targetIn.value) || 1));
 
       const unitIn = document.createElement('input');
       unitIn.type = 'text';
@@ -1276,6 +1329,7 @@
       };
 
       row.appendChild(titleIn);
+      row.appendChild(currentIn);
       row.appendChild(targetIn);
       row.appendChild(unitIn);
       row.appendChild(delBtn);
@@ -1286,10 +1340,12 @@
   function addKrFromInput() {
     const title = els.newKrTitleInput.value.trim();
     if (!title) return;
-    const target = Math.max(1, Number(els.newKrTargetInput.value) || 100);
+    const current = Math.max(0, Number(els.newKrCurrentInput.value) || 0);
+    const target = Math.max(0.01, Number(els.newKrTargetInput.value) || 100);
     const unit = els.newKrUnitInput.value.trim() || '%';
-    ui.editingKrs.push({ id: createId('kr'), title, current: 0, target, unit });
+    ui.editingKrs.push({ id: createId('kr'), title, current, target, unit });
     els.newKrTitleInput.value = '';
+    els.newKrCurrentInput.value = 0;
     renderOkrKrsEditor();
     els.newKrTitleInput.focus();
   }
@@ -1315,6 +1371,7 @@
       ui.editingKrs = [];
     }
     els.newKrTitleInput.value = '';
+    els.newKrCurrentInput.value = 0;
     els.newKrTargetInput.value = 100;
     els.newKrUnitInput.value = '%';
     renderOkrKrsEditor();
@@ -1432,7 +1489,11 @@
       );
       (okr.krs || []).forEach((kr, j) => {
         const kPct = calcKrPct(kr);
-        const line = `KR${j + 1}：${kr.title}（${kr.current}/${kr.target}${kr.unit || ''} · ${kPct}%）`;
+        const gap = formatKrGap(kr);
+        const unit = kr.unit || '';
+        const line = `KR${j + 1}：${kr.title}（当前 ${formatNum(kr.current)}${unit} / 目标 ${formatNum(
+          kr.target
+        )}${unit} · ${gap.text} · ${kPct}%）`;
         plainLines.push(`   · ${line}`);
         htmlParts.push(
           `<div style="font-size:12px;color:#6e6e73;padding-left:18px;line-height:1.6;">· ${escapeHtml(line)}</div>`
