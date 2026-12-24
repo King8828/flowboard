@@ -949,6 +949,68 @@ html, body {
   text-align: center;
 }
 
+.okr-kr-metrics {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.okr-metric-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--glass-card);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+
+.okr-metric-chip strong {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.okr-gap-badge {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--warning-soft);
+  color: #c26d00;
+}
+
+[data-theme="dark"] .okr-gap-badge {
+  color: var(--warning);
+}
+
+.okr-gap-badge.done {
+  background: var(--success-soft);
+  color: var(--success-text);
+}
+
+.okr-kr-cur-input {
+  width: 68px;
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--glass-card);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  outline: none;
+}
+
+.okr-kr-cur-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
 .okr-kr-range {
   flex: 1;
   min-width: 80px;
@@ -961,20 +1023,29 @@ html, body {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--accent);
-  min-width: 34px;
+  min-width: 38px;
   text-align: right;
+}
+
+.okr-kr-col-heads {
+  display: grid;
+  grid-template-columns: 1fr 68px 68px 52px 52px;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+  padding: 0 2px;
 }
 
 .okr-kr-add-row {
   display: grid;
-  grid-template-columns: 1fr 76px 62px auto;
+  grid-template-columns: 1fr 68px 68px 52px auto;
   gap: 6px;
   margin-top: 4px;
 }
 
 .okr-kr-edit-row {
   display: grid;
-  grid-template-columns: 1fr 66px 54px auto;
+  grid-template-columns: 1fr 68px 68px 52px auto;
   gap: 6px;
   align-items: center;
 }
@@ -2150,7 +2221,7 @@ kbd {
   .topbar, .toolbar { padding: 10px 14px; }
   .board, .okr-grid { grid-template-columns: 1fr; }
   .board, .okr-view { padding: 14px; }
-  .okr-kr-add-row, .okr-kr-edit-row { grid-template-columns: 1fr 64px 52px auto; }
+  .okr-kr-col-heads, .okr-kr-add-row, .okr-kr-edit-row { grid-template-columns: 1fr 56px 56px 44px auto; }
   .form-row, .form-row-2, .review-summary { grid-template-columns: 1fr; }
   .focus-bar { width: 100%; max-width: none; justify-content: space-between; }
 }
