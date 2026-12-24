@@ -508,10 +508,18 @@
 
         <div class="form-group">
           <label>关键结果 Key Results (KR)</label>
+          <div class="okr-kr-col-heads">
+            <span>指标描述</span>
+            <span>当前值</span>
+            <span>目标值</span>
+            <span>单位</span>
+            <span></span>
+          </div>
           <div id="okrKrsEditor" class="subtasks-editor"></div>
           <div class="okr-kr-add-row">
-            <input type="text" id="newKrTitleInput" placeholder="输入可量化的 KR，如：发布短视频" />
-            <input type="number" id="newKrTargetInput" min="1" value="100" title="目标值" placeholder="目标值" />
+            <input type="text" id="newKrTitleInput" placeholder="输入可量化的 KR，如：抖音粉丝数" />
+            <input type="number" id="newKrCurrentInput" step="any" value="0" title="当前数据" placeholder="当前" />
+            <input type="number" id="newKrTargetInput" step="any" min="0.01" value="100" title="目标值" placeholder="目标" />
             <input type="text" id="newKrUnitInput" value="%" title="单位" placeholder="单位" />
             <button type="button" class="btn btn-ghost btn-sm" id="addKrBtn">添加</button>
           </div>
