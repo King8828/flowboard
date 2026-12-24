@@ -66,8 +66,7 @@
   function defaultBoards() {
     return [
       { id: 'work', name: '工作' },
-      { id: 'personal', name: '个人' },
-      { id: 'side', name: '成长' }
+      { id: 'personal', name: '个人成长' }
     ];
   }
 
