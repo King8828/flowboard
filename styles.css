@@ -1027,27 +1027,53 @@ html, body {
   text-align: right;
 }
 
-.okr-kr-col-heads {
+.okr-kr-col-heads,
+.okr-kr-add-row,
+.okr-kr-edit-row {
   display: grid;
-  grid-template-columns: 1fr 68px 68px 52px 52px;
+  grid-template-columns: minmax(0, 1fr) 78px 78px 54px 54px;
   gap: 6px;
+  align-items: center;
+}
+
+.okr-kr-col-heads {
   font-size: 11px;
   color: var(--text-muted);
   padding: 0 2px;
 }
 
+.okr-kr-col-heads span:nth-child(2),
+.okr-kr-col-heads span:nth-child(3),
+.okr-kr-col-heads span:nth-child(4) {
+  text-align: center;
+}
+
 .okr-kr-add-row {
-  display: grid;
-  grid-template-columns: 1fr 68px 68px 52px auto;
-  gap: 6px;
   margin-top: 4px;
 }
 
-.okr-kr-edit-row {
+.okr-kr-add-row input[type="number"],
+.okr-kr-edit-row input[type="number"],
+.okr-kr-add-row input:nth-child(4),
+.okr-kr-edit-row input:nth-child(4) {
+  padding: 7px 6px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.okr-kr-edit-row .subtask-del {
+  justify-self: center;
+  width: 28px;
+  height: 28px;
   display: grid;
-  grid-template-columns: 1fr 68px 68px 52px auto;
-  gap: 6px;
-  align-items: center;
+  place-items: center;
+  border-radius: 7px;
+}
+
+.okr-kr-add-row .btn {
+  width: 100%;
+  justify-content: center;
+  padding: 7px 0;
 }
 
 /* Product Watchlist Cards & Logs */
@@ -2474,7 +2500,7 @@ kbd {
   .topbar, .toolbar { padding: 10px 14px; }
   .board, .okr-grid { grid-template-columns: 1fr; }
   .board, .okr-view { padding: 14px; }
-  .okr-kr-col-heads, .okr-kr-add-row, .okr-kr-edit-row { grid-template-columns: 1fr 56px 56px 44px auto; }
+  .okr-kr-col-heads, .okr-kr-add-row, .okr-kr-edit-row { grid-template-columns: minmax(0, 1fr) 62px 62px 44px 46px; }
   .form-row, .form-row-2, .review-summary { grid-template-columns: 1fr; }
   .focus-bar { width: 100%; max-width: none; justify-content: space-between; }
 }
