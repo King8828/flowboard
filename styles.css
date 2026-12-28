@@ -1190,6 +1190,62 @@ html, body {
   padding: 4px 6px !important;
 }
 
+/* Weekly Product Data Table */
+.prod-weekly-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-muted);
+}
+
+.prod-weekly-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.prod-weekly-table th,
+.prod-weekly-table td {
+  padding: 7px 9px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.prod-weekly-table th {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.35);
+}
+
+[data-theme="dark"] .prod-weekly-table th {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.prod-weekly-table tr:last-child td {
+  border-bottom: none;
+}
+
+.prod-weekly-note-cell {
+  white-space: normal !important;
+  min-width: 130px;
+  max-width: 220px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.wow-delta {
+  display: inline-block;
+  margin-left: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.wow-delta.up { color: var(--success-text); }
+.wow-delta.down { color: var(--danger); }
+
 /* Frosted Glass Columns & Quadrants */
 .column,
 .quadrant {
@@ -2074,6 +2130,10 @@ html, body {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.news-voice-select {
+  max-width: 145px;
 }
 
 .news-play-btn {
