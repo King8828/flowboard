@@ -1645,6 +1645,10 @@ html, body {
 [data-theme="dark"] .badge.due-today { color: var(--warning); }
 .badge.pomo { background: var(--accent-soft); color: var(--accent); font-variant-numeric: tabular-nums; }
 .badge.recur { background: var(--success-soft); color: var(--success-text); }
+.badge.type-spot { background: rgba(16, 185, 129, 0.14); color: #047857; font-weight: 600; }
+.badge.type-custom { background: rgba(139, 92, 246, 0.15); color: #6d28d9; font-weight: 600; }
+[data-theme="dark"] .badge.type-spot { color: #34d399; }
+[data-theme="dark"] .badge.type-custom { color: #c4b5fd; }
 
 /* Zen Focus Overlay - Frosted Sanctuary */
 .zen-overlay {
