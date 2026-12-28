@@ -49,6 +49,36 @@
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   }
 
+  function dateToWeekISO(dateInput) {
+    const d = dateInput instanceof Date ? new Date(dateInput.getTime()) : new Date(String(dateInput) + 'T00:00:00');
+    if (Number.isNaN(d.getTime())) return currentWeekISO();
+    const tmp = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+    const dayNum = tmp.getUTCDay() || 7;
+    tmp.setUTCDate(tmp.getUTCDate() + 4 - dayNum);
+    const yearStart = new Date(Date.UTC(tmp.getUTCFullYear(), 0, 1));
+    const weekNo = Math.ceil(((tmp - yearStart) / 86400000 + 1) / 7);
+    return `${tmp.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+  }
+
+  function currentWeekISO() {
+    return dateToWeekISO(new Date());
+  }
+
+  function parseWeekKey(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return currentWeekISO();
+    const mIso = s.match(/^(20\d{2})[-/]?W(\d{1,2})$/i);
+    if (mIso) return `${mIso[1]}-W${String(Number(mIso[2])).padStart(2, '0')}`;
+    const mCn = s.match(/(20\d{2})\s*年?\s*第?\s*(\d{1,2})\s*周/);
+    if (mCn) return `${mCn[1]}-W${String(Number(mCn[2])).padStart(2, '0')}`;
+    const mDate = s.match(/(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})/);
+    if (mDate) {
+      const iso = `${mDate[1]}-${String(Number(mDate[2])).padStart(2, '0')}-${String(Number(mDate[3])).padStart(2, '0')}`;
+      return dateToWeekISO(iso);
+    }
+    return s;
+  }
+
   function nextRecurrenceDate(baseDateStr, recurrence) {
     const d = baseDateStr ? new Date(baseDateStr + 'T00:00:00') : new Date();
     if (recurrence === 'daily') {
@@ -453,6 +483,7 @@
     productsView: document.getElementById('productsView'),
     productStatusFilters: document.getElementById('productStatusFilters'),
     productCountBadge: document.getElementById('productCountBadge'),
+    importProductsBtn: document.getElementById('importProductsBtn'),
     copyProductsBtn: document.getElementById('copyProductsBtn'),
     newProductBtn: document.getElementById('newProductBtn'),
     productsGrid: document.getElementById('productsGrid'),
@@ -480,9 +511,17 @@
     cancelProductLogBtn: document.getElementById('cancelProductLogBtn'),
     productLogForm: document.getElementById('productLogForm'),
     logProductIdInput: document.getElementById('logProductIdInput'),
-    logDateInput: document.getElementById('logDateInput'),
+    logWeekInput: document.getElementById('logWeekInput'),
     logMetricsInputs: document.getElementById('logMetricsInputs'),
     logNoteInput: document.getElementById('logNoteInput'),
+    productImportModalBackdrop: document.getElementById('productImportModalBackdrop'),
+    closeProductImportBtn: document.getElementById('closeProductImportBtn'),
+    cancelProductImportBtn: document.getElementById('cancelProductImportBtn'),
+    uploadProductCsvBtn: document.getElementById('uploadProductCsvBtn'),
+    productCsvFileInput: document.getElementById('productCsvFileInput'),
+    downloadProductTplBtn: document.getElementById('downloadProductTplBtn'),
+    productTablePasteInput: document.getElementById('productTablePasteInput'),
+    confirmProductImportBtn: document.getElementById('confirmProductImportBtn'),
     viewSwitcher: document.getElementById('viewSwitcher'),
     searchInput: document.getElementById('searchInput'),
     searchClearBtn: document.getElementById('searchClearBtn'),
@@ -600,6 +639,7 @@
     readTodayNewsBtn: document.getElementById('readTodayNewsBtn'),
     newsPlayerNextBtn: document.getElementById('newsPlayerNextBtn'),
     newsPlayerStopBtn: document.getElementById('newsPlayerStopBtn'),
+    newsVoiceSelect: document.getElementById('newsVoiceSelect'),
     newsReadRateSelect: document.getElementById('newsReadRateSelect'),
     newsPlayerStatus: document.getElementById('newsPlayerStatus'),
     newsList: document.getElementById('newsList'),
@@ -1713,56 +1753,92 @@
         card.appendChild(grid);
       }
 
-      // Optimization check-in logs
-      const logs = prod.logs || [];
+      // Weekly Data Table (by week, newest first, with WoW delta)
+      const logs = [...(prod.logs || [])].sort((a, b) =>
+        String(b.week || dateToWeekISO(b.date || todayISO())).localeCompare(
+          String(a.week || dateToWeekISO(a.date || todayISO()))
+        )
+      );
       const logsBox = document.createElement('div');
       logsBox.className = 'prod-logs-box';
-      logsBox.innerHTML = `<div class="prod-logs-head"><span>优化与数据记录 (${logs.length})</span></div>`;
+      logsBox.innerHTML = `<div class="prod-logs-head"><span>周度数据趋势 (共 ${logs.length} 周)</span></div>`;
 
       if (logs.length === 0) {
         const emptyLog = document.createElement('div');
         emptyLog.className = 'form-hint';
-        emptyLog.textContent = '暂无数据记录，点右上角「+ 记录数据」随时打卡跟踪优化效果。';
+        emptyLog.textContent = '暂无周数据，可点「+ 记录数据」或顶部「📥 表格导入」按周录入。';
         logsBox.appendChild(emptyLog);
       } else {
-        logs.slice(0, 4).forEach(lg => {
-          const row = document.createElement('div');
-          row.className = 'prod-log-item';
-          const topRow = document.createElement('div');
-          topRow.className = 'prod-log-top';
-          topRow.innerHTML = `<span>${escapeHtml(lg.date || '')}</span>`;
+        const metrics = prod.metrics || [];
+        const tableWrap = document.createElement('div');
+        tableWrap.className = 'prod-weekly-wrap';
+        const table = document.createElement('table');
+        table.className = 'prod-weekly-table';
 
-          const delLog = document.createElement('button');
-          delLog.className = 'subtask-del';
-          delLog.style.fontSize = '13px';
-          delLog.innerHTML = '&times;';
-          delLog.title = '删除这条记录';
-          delLog.onclick = () => {
+        const thead = document.createElement('thead');
+        const headRow = document.createElement('tr');
+        headRow.innerHTML =
+          '<th>周次</th>' +
+          metrics.map(m => `<th>${escapeHtml(m.name)}${m.unit ? `(${escapeHtml(m.unit)})` : ''}</th>`).join('') +
+          '<th>优化备注</th><th></th>';
+        thead.appendChild(headRow);
+        table.appendChild(thead);
+
+        const tbody = document.createElement('tbody');
+        logs.slice(0, 8).forEach((lg, rowIdx) => {
+          const prevLg = logs[rowIdx + 1];
+          const wk = lg.week || (lg.date ? dateToWeekISO(lg.date) : currentWeekISO());
+          const tr = document.createElement('tr');
+
+          const wkTd = document.createElement('td');
+          wkTd.innerHTML = `<strong>${escapeHtml(wk)}</strong>`;
+          tr.appendChild(wkTd);
+
+          metrics.forEach(m => {
+            const td = document.createElement('td');
+            const val = lg.values && lg.values[m.name] !== undefined ? Number(lg.values[m.name]) : null;
+            if (val === null || Number.isNaN(val)) {
+              td.textContent = '—';
+            } else {
+              let deltaHtml = '';
+              if (prevLg && prevLg.values && prevLg.values[m.name] !== undefined) {
+                const prevVal = Number(prevLg.values[m.name]);
+                const diff = Number((val - prevVal).toFixed(2));
+                if (diff > 0) deltaHtml = `<span class="wow-delta up">↑${formatNum(diff)}</span>`;
+                else if (diff < 0) deltaHtml = `<span class="wow-delta down">↓${formatNum(Math.abs(diff))}</span>`;
+              }
+              td.innerHTML = `${formatNum(val)}${deltaHtml}`;
+            }
+            tr.appendChild(td);
+          });
+
+          const noteTd = document.createElement('td');
+          noteTd.className = 'prod-weekly-note-cell';
+          noteTd.textContent = lg.note || lg.snapshot || '—';
+          tr.appendChild(noteTd);
+
+          const actTd = document.createElement('td');
+          const delBtn = document.createElement('button');
+          delBtn.className = 'subtask-del';
+          delBtn.style.fontSize = '13px';
+          delBtn.innerHTML = '&times;';
+          delBtn.title = '删除本周记录';
+          delBtn.onclick = () => {
             pushUndoSnapshot();
             prod.logs = (prod.logs || []).filter(x => x.id !== lg.id);
             prod.updatedAt = Date.now();
             saveState();
             renderProductsView();
           };
-          topRow.appendChild(delLog);
-          row.appendChild(topRow);
+          actTd.appendChild(delBtn);
+          tr.appendChild(actTd);
 
-          if (lg.snapshot) {
-            const snap = document.createElement('div');
-            snap.className = 'prod-log-snapshot';
-            snap.textContent = lg.snapshot;
-            row.appendChild(snap);
-          }
-
-          if (lg.note) {
-            const note = document.createElement('div');
-            note.className = 'prod-log-note';
-            note.textContent = lg.note;
-            row.appendChild(note);
-          }
-
-          logsBox.appendChild(row);
+          tbody.appendChild(tr);
         });
+
+        table.appendChild(tbody);
+        tableWrap.appendChild(table);
+        logsBox.appendChild(tableWrap);
       }
 
       card.appendChild(logsBox);
@@ -1865,9 +1941,9 @@
   }
 
   function openProductLogModal(prod) {
-    els.productLogModalTitle.textContent = `记录数据 · ${prod.name}`;
+    els.productLogModalTitle.textContent = `记录周数据 · ${prod.name}`;
     els.logProductIdInput.value = prod.id;
-    els.logDateInput.value = todayISO();
+    els.logWeekInput.value = currentWeekISO();
     els.logNoteInput.value = '';
 
     els.logMetricsInputs.innerHTML = '';
@@ -2006,6 +2082,8 @@
     if (!prod) return;
 
     pushUndoSnapshot();
+    const weekKey = parseWeekKey(els.logWeekInput.value || currentWeekISO());
+    const values = {};
     const snapshots = [];
     els.logMetricsInputs.querySelectorAll('input[data-metric-id]').forEach(inp => {
       const m = (prod.metrics || []).find(x => x.id === inp.dataset.metricId);
@@ -2013,27 +2091,261 @@
       const prev = Number(m.current) || 0;
       const next = Math.max(0, Number(inp.value) || 0);
       m.current = next;
+      values[m.name] = next;
       const unit = m.unit || '';
-      if (prev !== next) {
-        snapshots.push(`${m.name} ${formatNum(prev)}→${formatNum(next)}${unit}`);
-      } else {
-        snapshots.push(`${m.name} ${formatNum(next)}${unit}`);
-      }
+      snapshots.push(prev !== next ? `${m.name} ${formatNum(prev)}→${formatNum(next)}${unit}` : `${m.name} ${formatNum(next)}${unit}`);
     });
 
     prod.logs = prod.logs || [];
-    prod.logs.unshift({
-      id: createId('plog'),
-      date: els.logDateInput.value || todayISO(),
+    const existingWeekIdx = prod.logs.findIndex(x => (x.week || dateToWeekISO(x.date || '')) === weekKey);
+    const entry = {
+      id: existingWeekIdx !== -1 ? prod.logs[existingWeekIdx].id : createId('plog'),
+      week: weekKey,
+      date: todayISO(),
+      values,
       snapshot: snapshots.join(' · '),
       note: els.logNoteInput.value.trim(),
       createdAt: Date.now()
-    });
+    };
+    if (existingWeekIdx !== -1) prod.logs[existingWeekIdx] = entry;
+    else prod.logs.unshift(entry);
+
     prod.updatedAt = Date.now();
     saveState();
     closeProductLogModal();
     renderProductsView();
-    showToast('已记录最新产品数据 ✓');
+    showToast(`已保存 ${weekKey} 产品数据 ✓`);
+  });
+
+  // Product Table Import (CSV / Excel TSV Paste)
+  function parseCsvRows(text) {
+    const clean = String(text || '').replace(/^\uFEFF/, '').trim();
+    if (!clean) return [];
+    const firstLine = clean.split(/\r?\n/)[0] || '';
+    const delimiter = firstLine.includes('\t') ? '\t' : ',';
+    const rows = [];
+    let row = [];
+    let field = '';
+    let inQuotes = false;
+
+    for (let i = 0; i < clean.length; i++) {
+      const ch = clean[i];
+      if (inQuotes) {
+        if (ch === '"' && clean[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else if (ch === '"') {
+          inQuotes = false;
+        } else {
+          field += ch;
+        }
+      } else if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === delimiter) {
+        row.push(field.trim());
+        field = '';
+      } else if (ch === '\n' || ch === '\r') {
+        if (ch === '\r' && clean[i + 1] === '\n') i++;
+        row.push(field.trim());
+        if (row.some(cell => cell !== '')) rows.push(row);
+        row = [];
+        field = '';
+      } else {
+        field += ch;
+      }
+    }
+    row.push(field.trim());
+    if (row.some(cell => cell !== '')) rows.push(row);
+    return rows;
+  }
+
+  function parseMetricHeader(colName) {
+    const m = String(colName || '').trim().match(/^(.+?)[(（]([^)）]+)[)）]$/);
+    if (m) return { name: m[1].trim(), unit: m[2].trim() };
+    const name = String(colName || '').trim();
+    const unit = /率|占比|CTR|CVR/i.test(name) ? '%' : '';
+    return { name, unit };
+  }
+
+  function importProductTableText(rawText) {
+    const rows = parseCsvRows(rawText);
+    if (rows.length < 2) {
+      showToast('表格至少需要 1 行表头 + 1 行数据');
+      return false;
+    }
+
+    const headers = rows[0];
+    const nameIdx = headers.findIndex(h => /产品|商品|型号|品名|名称|SKU/i.test(h));
+    if (nameIdx === -1) {
+      showToast('未识别到「产品名称」列，请确认第一行包含产品名称表头');
+      return false;
+    }
+    const channelIdx = headers.findIndex(h => /渠道|平台|店铺/i.test(h));
+    const weekIdx = headers.findIndex(h => /周次|周|日期|周期|时间/i.test(h));
+    const noteIdx = headers.findIndex(h => /备注|优化|说明|动作|结论/i.test(h));
+    const statusIdx = headers.findIndex(h => /状态/i.test(h));
+
+    const specialSet = new Set([nameIdx, channelIdx, weekIdx, noteIdx, statusIdx].filter(i => i >= 0));
+    const metricCols = headers
+      .map((h, idx) => ({ idx, ...parseMetricHeader(h) }))
+      .filter(c => !specialSet.has(c.idx) && c.name);
+
+    pushUndoSnapshot();
+    let importedRows = 0;
+    let touchedProducts = new Set();
+
+    rows.slice(1).forEach(cells => {
+      const prodName = (cells[nameIdx] || '').trim();
+      if (!prodName) return;
+
+      const channel = channelIdx >= 0 ? (cells[channelIdx] || '').trim() : '';
+      const weekKey = weekIdx >= 0 ? parseWeekKey(cells[weekIdx]) : currentWeekISO();
+      const note = noteIdx >= 0 ? (cells[noteIdx] || '').trim() : '';
+      const rawStatus = statusIdx >= 0 ? (cells[statusIdx] || '').trim() : '';
+
+      let prod = state.products.find(
+        p => p.boardId === state.activeBoardId && p.name === prodName && (!channel || !p.channel || p.channel === channel)
+      );
+      if (!prod) {
+        prod = {
+          id: createId('prod'),
+          boardId: state.activeBoardId,
+          name: prodName,
+          channel,
+          status: /达标|完成/.test(rawStatus) ? 'achieved' : /观察/.test(rawStatus) ? 'watching' : 'optimizing',
+          focus: '',
+          metrics: [],
+          logs: [],
+          createdAt: Date.now(),
+          updatedAt: Date.now()
+        };
+        state.products.unshift(prod);
+      } else if (channel && !prod.channel) {
+        prod.channel = channel;
+      }
+
+      const values = {};
+      metricCols.forEach(mc => {
+        const rawVal = (cells[mc.idx] || '').replace(/[,，%]/g, '').trim();
+        if (rawVal === '') return;
+        const num = Number(rawVal);
+        if (Number.isNaN(num)) return;
+        values[mc.name] = num;
+
+        let metricObj = (prod.metrics || []).find(m => m.name === mc.name);
+        if (!metricObj) {
+          metricObj = {
+            id: createId('m'),
+            name: mc.name,
+            current: num,
+            target: num > 0 ? Number((num * 1.2).toFixed(2)) : 10,
+            unit: mc.unit
+          };
+          prod.metrics.push(metricObj);
+        }
+      });
+
+      prod.logs = prod.logs || [];
+      const existingIdx = prod.logs.findIndex(x => (x.week || dateToWeekISO(x.date || '')) === weekKey);
+      const mergedValues = existingIdx !== -1 ? { ...(prod.logs[existingIdx].values || {}), ...values } : values;
+      const logEntry = {
+        id: existingIdx !== -1 ? prod.logs[existingIdx].id : createId('plog'),
+        week: weekKey,
+        date: todayISO(),
+        values: mergedValues,
+        snapshot: Object.entries(mergedValues)
+          .map(([k, v]) => `${k} ${formatNum(v)}`)
+          .join(' · '),
+        note: note || (existingIdx !== -1 ? prod.logs[existingIdx].note : ''),
+        createdAt: Date.now()
+      };
+      if (existingIdx !== -1) prod.logs[existingIdx] = logEntry;
+      else prod.logs.unshift(logEntry);
+
+      // Update product's current metrics from the newest week's values
+      const newestLog = [...prod.logs].sort((a, b) => String(b.week || '').localeCompare(String(a.week || '')))[0];
+      if (newestLog && newestLog.values) {
+        prod.metrics.forEach(m => {
+          if (newestLog.values[m.name] !== undefined) m.current = newestLog.values[m.name];
+        });
+      }
+
+      prod.updatedAt = Date.now();
+      importedRows++;
+      touchedProducts.add(prod.id);
+    });
+
+    if (importedRows === 0) {
+      undoStack.pop();
+      updateUndoBtn();
+      showToast('未解析到有效产品行');
+      return false;
+    }
+
+    saveState();
+    renderProductsView();
+    showToast(`成功导入 ${importedRows} 条周数据（涉及 ${touchedProducts.size} 款产品）`);
+    return true;
+  }
+
+  function openProductImportModal() {
+    els.productTablePasteInput.value = '';
+    els.productImportModalBackdrop.hidden = false;
+    setTimeout(() => els.productTablePasteInput.focus(), 30);
+  }
+
+  function closeProductImportModal() {
+    els.productImportModalBackdrop.hidden = true;
+  }
+
+  els.importProductsBtn.addEventListener('click', openProductImportModal);
+  els.closeProductImportBtn.addEventListener('click', closeProductImportModal);
+  els.cancelProductImportBtn.addEventListener('click', closeProductImportModal);
+  els.productImportModalBackdrop.addEventListener('click', e => {
+    if (e.target === els.productImportModalBackdrop) closeProductImportModal();
+  });
+
+  els.uploadProductCsvBtn.addEventListener('click', () => els.productCsvFileInput.click());
+  els.productCsvFileInput.addEventListener('change', e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const buf = reader.result;
+      let text = new TextDecoder('utf-8').decode(buf);
+      if (text.includes('\uFFFD')) {
+        try {
+          text = new TextDecoder('gbk').decode(buf);
+        } catch {}
+      }
+      els.productTablePasteInput.value = text;
+      showToast(`已读取文件：${file.name}，点「解析并导入」即可`);
+      els.productCsvFileInput.value = '';
+    };
+    reader.readAsArrayBuffer(file);
+  });
+
+  els.downloadProductTplBtn.addEventListener('click', () => {
+    const wkNow = currentWeekISO();
+    const wkPrev = dateToWeekISO(new Date(Date.now() - 7 * 86400000));
+    const csv =
+      '\uFEFF产品名称,渠道,周次,周访客(人),点击率(%),周询盘量(条),转化率(%),备注\n' +
+      `强光远射手电FL-801,1688,${wkNow},1850,4.2,28,3.1,更换首图视频后点击率提升\n` +
+      `强光远射手电FL-801,1688,${wkPrev},1420,3.1,19,2.4,旧主图基线数据\n`;
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = '产品关注周数据导入模板.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('已下载标准 CSV 模板');
+  });
+
+  els.confirmProductImportBtn.addEventListener('click', () => {
+    if (importProductTableText(els.productTablePasteInput.value)) {
+      closeProductImportModal();
+    }
   });
 
   els.copyProductsBtn.addEventListener('click', () => {
@@ -3483,11 +3795,64 @@
   let cachedVoices = [];
   let speechStartTimer = null;
 
+  const VOICE_PREF_KEY = 'flowboard_zh_voice_v1';
+
   function loadVoicesList() {
     if (!('speechSynthesis' in window)) return [];
     const list = window.speechSynthesis.getVoices() || [];
-    if (list.length > 0) cachedVoices = list;
+    if (list.length > 0) {
+      cachedVoices = list;
+      populateChineseVoiceSelect(list);
+    }
     return cachedVoices;
+  }
+
+  function rankChineseVoice(v) {
+    const name = `${v.name} ${v.voiceURI || ''}`;
+    let score = 0;
+    if (/zh[-_]CN/i.test(v.lang)) score += 30;
+    else if (/zh[-_](SG|Hans)/i.test(v.lang)) score += 20;
+    else if (/zh/i.test(v.lang)) score += 10;
+    if (/Natural|Online|Neural|Premium|Enhanced|Siri/i.test(name)) score += 60;
+    if (/Xiaoxiao|Yunxi|Xiaoyi|Yunjian|Google 普通话/i.test(name)) score += 50;
+    if (/Tingting|Ting-Ting|Li-Mu|Yu-shu|Mei-Jia/i.test(name)) score += 25;
+    if (/Compact/i.test(name)) score -= 20;
+    return score;
+  }
+
+  function getSortedChineseVoices(voices) {
+    const list = voices && voices.length ? voices : cachedVoices;
+    return list
+      .filter(v => /^zh/i.test(v.lang))
+      .sort((a, b) => rankChineseVoice(b) - rankChineseVoice(a));
+  }
+
+  function populateChineseVoiceSelect(voices) {
+    if (!els || !els.newsVoiceSelect) return;
+    const zhVoices = getSortedChineseVoices(voices);
+    const saved = localStorage.getItem(VOICE_PREF_KEY) || '';
+    els.newsVoiceSelect.innerHTML = '';
+
+    if (zhVoices.length === 0) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = '默认中文语音';
+      els.newsVoiceSelect.appendChild(opt);
+      return;
+    }
+
+    zhVoices.forEach(v => {
+      const opt = document.createElement('option');
+      opt.value = v.name;
+      opt.textContent = v.name.replace(/Microsoft |Google |Apple /g, '').slice(0, 18);
+      els.newsVoiceSelect.appendChild(opt);
+    });
+
+    if (saved && zhVoices.some(v => v.name === saved)) {
+      els.newsVoiceSelect.value = saved;
+    } else {
+      els.newsVoiceSelect.value = zhVoices[0].name;
+    }
   }
 
   if ('speechSynthesis' in window) {
@@ -3546,14 +3911,42 @@
   }
 
   function pickChineseVoice(voices) {
-    const list = voices && voices.length ? voices : loadVoicesList();
-    const zhList = list.filter(v => /^zh[-_]?(CN|Hans|SG|HK|TW)?/i.test(v.lang));
-    const preferred = ['Tingting', 'Ting-Ting', 'Li-Mu', 'Yu-shu', 'Google 普通话', 'Xiaoxiao', 'Mei-Jia', 'Sinji'];
-    for (const name of preferred) {
-      const found = zhList.find(v => v.name.includes(name));
-      if (found) return found;
+    const zhList = getSortedChineseVoices(voices);
+    if (zhList.length === 0) return null;
+    const preferredName = (els.newsVoiceSelect && els.newsVoiceSelect.value) || localStorage.getItem(VOICE_PREF_KEY) || '';
+    if (preferredName) {
+      const exact = zhList.find(v => v.name === preferredName);
+      if (exact) return exact;
     }
-    return zhList.find(v => /^zh[-_]CN/i.test(v.lang)) || zhList[0] || null;
+    return zhList[0];
+  }
+
+  function newsSectionRank(item) {
+    const title = String(item.title || '');
+    const orderRules = [
+      /国内动态|国内资讯/,
+      /国际动态|国际资讯/,
+      /商业|效率/,
+      /认知|健康/,
+      /思维模型/,
+      /人文思想|好书微读/,
+      /英语好句|English/i,
+      /书中金句|金句/
+    ];
+    for (let i = 0; i < orderRules.length; i++) {
+      if (orderRules[i].test(title)) return i;
+    }
+    const m = String(item.id || '').match(/_(\d+)$/);
+    return m ? 20 + Number(m[1]) : 99;
+  }
+
+  function sortNewsItemsNaturalOrder(items) {
+    return [...items].sort((a, b) => {
+      const ra = newsSectionRank(a);
+      const rb = newsSectionRank(b);
+      if (ra !== rb) return ra - rb;
+      return (a.publishedAt || 0) - (b.publishedAt || 0);
+    });
   }
 
   function cleanTextForSpeech(raw) {
@@ -3630,13 +4023,7 @@
     const { dateKey, items } = getLatestDateNewsItems();
     if (items.length === 0) return [];
 
-    // Order from earliest-to-latest section in natural reading order (reverse of unshift if same day, or keep digest_idx order)
-    const ordered = [...items].sort((a, b) => {
-      const ma = String(a.id || '').match(/_(\d+)$/);
-      const mb = String(b.id || '').match(/_(\d+)$/);
-      if (ma && mb) return Number(ma[1]) - Number(mb[1]);
-      return (a.publishedAt || 0) - (b.publishedAt || 0);
-    });
+    const ordered = sortNewsItemsNaturalOrder(items);
 
     const queue = [];
     const dateLabel = dateKey === todayISO() ? '今日资讯' : `${dateKey} 资讯`;
@@ -3779,7 +4166,8 @@
     utter.onend = () => {
       if (token !== newsPlayer.runToken || newsPlayer.state !== 'playing') return;
       newsPlayer.index++;
-      speakQueueAtCurrentIndex(token);
+      // Small natural breathing pause between chunks
+      setTimeout(() => speakQueueAtCurrentIndex(token), 160);
     };
 
     utter.onerror = () => {
@@ -3931,7 +4319,7 @@
     const sortedDates = Array.from(groups.keys()).sort((a, b) => b.localeCompare(a));
 
     sortedDates.forEach((dt, groupIdx) => {
-      const items = groups.get(dt);
+      const items = sortNewsItemsNaturalOrder(groups.get(dt));
       const groupEl = document.createElement('div');
       // Expand newest date group by default; collapse older dates when multiple days exist
       const shouldCollapse = groupIdx > 0 && sortedDates.length > 1;
@@ -4242,6 +4630,16 @@
 
   els.newsPlayerStopBtn.addEventListener('click', stopTodayNewsPlayback);
 
+  els.newsVoiceSelect.addEventListener('change', () => {
+    localStorage.setItem(VOICE_PREF_KEY, els.newsVoiceSelect.value);
+    if (newsPlayer.state === 'playing') {
+      newsPlayer.runToken++;
+      window.speechSynthesis.cancel();
+      const token = ++newsPlayer.runToken;
+      speakQueueAtCurrentIndex(token);
+    }
+  });
+
   els.newsReadRateSelect.addEventListener('change', () => {
     if (newsPlayer.state === 'playing') {
       newsPlayer.runToken++;
@@ -4334,6 +4732,7 @@
       else if (!els.taskModalBackdrop.hidden) closeTaskModal();
       else if (!els.okrModalBackdrop.hidden) closeOkrModal();
       else if (!els.productLogModalBackdrop.hidden) closeProductLogModal();
+      else if (!els.productImportModalBackdrop.hidden) closeProductImportModal();
       else if (!els.productModalBackdrop.hidden) closeProductModal();
       else if (!els.reviewModalBackdrop.hidden) els.reviewModalBackdrop.hidden = true;
       else if (!els.archiveModalBackdrop.hidden) els.archiveModalBackdrop.hidden = true;
@@ -4389,6 +4788,7 @@
   renderDate();
   updateClockDisplay();
   updateCloudSyncUI();
+  populateChineseVoiceSelect(loadVoicesList());
   if (syncConfig.token && syncConfig.gistId) {
     render();
     lastAutoPullAt = Date.now();
