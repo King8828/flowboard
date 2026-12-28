@@ -106,6 +106,7 @@
       <div class="segmented" id="viewSwitcher" role="tablist">
         <button class="seg-btn active" data-view="kanban">看板视图</button>
         <button class="seg-btn" data-view="okr">月度 OKR</button>
+        <button class="seg-btn" data-view="products">产品关注</button>
       </div>
 
       <div class="search-wrap">
@@ -161,6 +162,26 @@
       </div>
 
       <div class="okr-grid" id="okrGrid"></div>
+    </main>
+
+    <!-- Product Watchlist View -->
+    <main class="okr-view" id="productsView" hidden aria-label="产品关注">
+      <div class="okr-topbar">
+        <div class="filter-group" id="productStatusFilters">
+          <button class="chip active" data-status="all">全部产品</button>
+          <button class="chip" data-status="optimizing">🔥 重点优化</button>
+          <button class="chip" data-status="watching">👀 观察中</button>
+          <button class="chip" data-status="achieved">✅ 已达标</button>
+        </div>
+
+        <div class="okr-topbar-actions">
+          <span class="badge" id="productCountBadge">0 款产品</span>
+          <button class="btn btn-ghost btn-sm" id="copyProductsBtn">复制数据汇总</button>
+          <button class="btn btn-primary btn-sm" id="newProductBtn">+ 新增关注产品</button>
+        </div>
+      </div>
+
+      <div class="okr-grid" id="productsGrid"></div>
     </main>
   </div>
 
@@ -546,6 +567,107 @@
           <div class="modal-footer-right">
             <button type="button" class="btn btn-ghost" id="cancelOkrBtn">取消</button>
             <button type="submit" class="btn btn-primary">保存目标</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Product Create / Edit Modal -->
+  <div class="modal-backdrop" id="productModalBackdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="productModalTitle">
+      <div class="modal-header">
+        <h2 id="productModalTitle">新增关注产品</h2>
+        <button class="icon-btn" id="closeProductModalBtn" aria-label="关闭">&times;</button>
+      </div>
+
+      <form id="productForm" class="modal-body">
+        <input type="hidden" id="productIdInput" />
+
+        <div class="form-group">
+          <label for="productNameInput">产品名称 / 型号 <span class="req">*</span></label>
+          <input type="text" id="productNameInput" required placeholder="例如：强光远射手电 FL-801" autocomplete="off" />
+        </div>
+
+        <div class="form-row form-row-2">
+          <div class="form-group">
+            <label for="productChannelInput">平台 / 渠道</label>
+            <input type="text" id="productChannelInput" placeholder="如：1688 / 抖音 / 独立站" />
+          </div>
+          <div class="form-group">
+            <label for="productStatusInput">当前状态</label>
+            <select id="productStatusInput">
+              <option value="optimizing">🔥 重点优化</option>
+              <option value="watching">👀 观察中</option>
+              <option value="achieved">✅ 已达标</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="productFocusInput">当前问题 / 优化方向</label>
+          <textarea id="productFocusInput" rows="2" placeholder="例如：主图点击率偏低，本周重拍首图视频并优化详情页前3屏..."></textarea>
+        </div>
+
+        <div class="form-group">
+          <div class="label-row">
+            <label>核心数据指标（现状 vs 目标）</label>
+            <button type="button" class="tag-pick" id="fillPresetMetricsBtn">+ 套用电商常用指标</button>
+          </div>
+          <div class="okr-kr-col-heads">
+            <span>指标名</span>
+            <span>当前值</span>
+            <span>目标值</span>
+            <span>单位</span>
+            <span></span>
+          </div>
+          <div id="productMetricsEditor" class="subtasks-editor"></div>
+          <div class="okr-kr-add-row">
+            <input type="text" id="newMetricNameInput" placeholder="如：点击率 / 日访客 / 询盘" />
+            <input type="number" id="newMetricCurrentInput" step="any" value="0" placeholder="当前" />
+            <input type="number" id="newMetricTargetInput" step="any" min="0.01" value="10" placeholder="目标" />
+            <input type="text" id="newMetricUnitInput" value="%" placeholder="单位" />
+            <button type="button" class="btn btn-ghost btn-sm" id="addMetricBtn">添加</button>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-danger-ghost" id="deleteProductBtn" hidden>删除产品</button>
+          <div class="modal-footer-right">
+            <button type="button" class="btn btn-ghost" id="cancelProductBtn">取消</button>
+            <button type="submit" class="btn btn-primary">保存产品</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Product Data Log Check-in Modal -->
+  <div class="modal-backdrop" id="productLogModalBackdrop" hidden>
+    <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="productLogModalTitle">
+      <div class="modal-header">
+        <h2 id="productLogModalTitle">记录最新产品数据</h2>
+        <button class="icon-btn" id="closeProductLogBtn" aria-label="关闭">&times;</button>
+      </div>
+
+      <form id="productLogForm" class="modal-body">
+        <input type="hidden" id="logProductIdInput" />
+        <div class="form-group">
+          <label for="logDateInput">记录日期</label>
+          <input type="date" id="logDateInput" required />
+        </div>
+        <div class="form-group">
+          <label>更新最新指标数值</label>
+          <div id="logMetricsInputs" class="subtasks-editor"></div>
+        </div>
+        <div class="form-group">
+          <label for="logNoteInput">本次优化动作 / 观察结论 <span class="req">*</span></label>
+          <textarea id="logNoteInput" rows="3" required placeholder="例如：更换第1张主图与标题关键词，次日点击率明显提升"></textarea>
+        </div>
+        <div class="modal-footer">
+          <div class="modal-footer-right">
+            <button type="button" class="btn btn-ghost" id="cancelProductLogBtn">取消</button>
+            <button type="submit" class="btn btn-primary">保存记录</button>
           </div>
         </div>
       </form>
