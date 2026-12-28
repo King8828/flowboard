@@ -172,6 +172,8 @@
           <button class="chip" data-status="optimizing">🔥 重点优化</button>
           <button class="chip" data-status="watching">👀 观察中</button>
           <button class="chip" data-status="achieved">✅ 已达标</button>
+          <button class="chip" data-status="spot">📦 现货</button>
+          <button class="chip" data-status="custom">🛠 定制</button>
         </div>
 
         <div class="okr-topbar-actions">
@@ -591,10 +593,18 @@
           <input type="text" id="productNameInput" required placeholder="例如：强光远射手电 FL-801" autocomplete="off" />
         </div>
 
-        <div class="form-row form-row-2">
+        <div class="form-row">
           <div class="form-group">
             <label for="productChannelInput">平台 / 渠道</label>
-            <input type="text" id="productChannelInput" placeholder="如：1688 / 抖音 / 独立站" />
+            <input type="text" id="productChannelInput" placeholder="如：1688 / 抖音" />
+          </div>
+          <div class="form-group">
+            <label for="productTypeInput">链接类型</label>
+            <select id="productTypeInput">
+              <option value="">未设置</option>
+              <option value="spot">📦 现货</option>
+              <option value="custom">🛠 定制</option>
+            </select>
           </div>
           <div class="form-group">
             <label for="productStatusInput">当前状态</label>
