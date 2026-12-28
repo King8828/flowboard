@@ -1920,6 +1920,42 @@ html, body {
   padding: 8px 10px;
 }
 
+.news-player-bar {
+  padding: 10px 18px;
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.news-player-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.news-play-btn {
+  flex: 1;
+  justify-content: center;
+  min-height: 34px;
+  font-weight: 600;
+}
+
+.news-player-status {
+  font-size: 12px;
+  color: var(--accent);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.news-item.reading-now {
+  box-shadow: 0 0 0 2px var(--accent), var(--shadow-md);
+}
+
 .news-filter-bar {
   display: flex;
   align-items: center;
