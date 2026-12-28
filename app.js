@@ -1625,6 +1625,28 @@
     custom: '🛠 定制'
   };
 
+  const STANDARD_METRIC_ORDER = [
+    '展现量',
+    '点击量',
+    '点击率',
+    '广告消耗',
+    '询盘量',
+    '询盘成本',
+    '线索数',
+    '单次点击成本'
+  ];
+
+  function sortProductMetrics(metrics) {
+    return [...(metrics || [])].sort((a, b) => {
+      const ia = STANDARD_METRIC_ORDER.indexOf(a.name);
+      const ib = STANDARD_METRIC_ORDER.indexOf(b.name);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return 0;
+    });
+  }
+
   function currentBoardProducts() {
     return (state.products || []).filter(p => p.boardId === state.activeBoardId);
   }
@@ -1827,11 +1849,12 @@
         card.appendChild(focusEl);
       }
 
-      // Metrics tiles
-      if (prod.metrics && prod.metrics.length > 0) {
+      // Metrics tiles (always in uniform standard order)
+      const orderedMetrics = sortProductMetrics(prod.metrics);
+      if (orderedMetrics.length > 0) {
         const grid = document.createElement('div');
         grid.className = 'prod-metrics-grid';
-        prod.metrics.forEach(m => {
+        orderedMetrics.forEach(m => {
           const pct = calcKrPct(m);
           const gap = formatKrGap(m);
           const unit = m.unit || '';
@@ -1869,7 +1892,7 @@
         emptyLog.textContent = '暂无周数据，可点「+ 记录数据」或顶部「📥 表格导入」按周录入。';
         logsBox.appendChild(emptyLog);
       } else {
-        const metrics = prod.metrics || [];
+        const metrics = orderedMetrics;
         const tableWrap = document.createElement('div');
         tableWrap.className = 'prod-weekly-wrap';
         const table = document.createElement('table');
