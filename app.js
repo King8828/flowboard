@@ -1622,6 +1622,37 @@
     return (state.products || []).filter(p => p.boardId === state.activeBoardId);
   }
 
+  function reorderProduct(draggedId, targetId) {
+    if (!draggedId || !targetId || draggedId === targetId) return;
+    const fromIdx = state.products.findIndex(p => p.id === draggedId);
+    const toIdx = state.products.findIndex(p => p.id === targetId);
+    if (fromIdx === -1 || toIdx === -1) return;
+    pushUndoSnapshot();
+    const [moved] = state.products.splice(fromIdx, 1);
+    const insertIdx = state.products.findIndex(p => p.id === targetId);
+    state.products.splice(insertIdx, 0, moved);
+    saveState();
+    renderProductsView();
+  }
+
+  function shiftProductOrder(prodId, delta) {
+    const boardProds = currentBoardProducts();
+    const pos = boardProds.findIndex(p => p.id === prodId);
+    const swapPos = pos + delta;
+    if (pos === -1 || swapPos < 0 || swapPos >= boardProds.length) return;
+    const idA = boardProds[pos].id;
+    const idB = boardProds[swapPos].id;
+    const idxA = state.products.findIndex(p => p.id === idA);
+    const idxB = state.products.findIndex(p => p.id === idB);
+    if (idxA === -1 || idxB === -1) return;
+    pushUndoSnapshot();
+    const tmp = state.products[idxA];
+    state.products[idxA] = state.products[idxB];
+    state.products[idxB] = tmp;
+    saveState();
+    renderProductsView();
+  }
+
   function renderProductsView() {
     const all = currentBoardProducts();
     const list = all.filter(p => {
@@ -1652,9 +1683,39 @@
       return;
     }
 
-    list.forEach(prod => {
+    let draggingProdId = null;
+
+    list.forEach((prod, listIdx) => {
       const card = document.createElement('article');
       card.className = `prod-card status-${prod.status || 'optimizing'}`;
+      card.draggable = true;
+      card.dataset.prodId = prod.id;
+
+      card.addEventListener('dragstart', e => {
+        draggingProdId = prod.id;
+        card.classList.add('dragging');
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', prod.id);
+      });
+      card.addEventListener('dragend', () => {
+        draggingProdId = null;
+        card.classList.remove('dragging');
+        els.productsGrid.querySelectorAll('.prod-card.drag-over').forEach(el => el.classList.remove('drag-over'));
+      });
+      card.addEventListener('dragover', e => {
+        if (!draggingProdId || draggingProdId === prod.id) return;
+        e.preventDefault();
+        card.classList.add('drag-over');
+      });
+      card.addEventListener('dragleave', e => {
+        if (!card.contains(e.relatedTarget)) card.classList.remove('drag-over');
+      });
+      card.addEventListener('drop', e => {
+        e.preventDefault();
+        card.classList.remove('drag-over');
+        const fromId = draggingProdId || e.dataTransfer.getData('text/plain');
+        if (fromId && fromId !== prod.id) reorderProduct(fromId, prod.id);
+      });
 
       const head = document.createElement('div');
       head.className = 'okr-card-head';
@@ -1709,11 +1770,33 @@
         showToast('已生成优化任务到「今日聚焦」');
       };
 
+      const upBtn = document.createElement('button');
+      upBtn.className = 'icon-btn';
+      upBtn.style.width = '26px';
+      upBtn.style.height = '26px';
+      upBtn.style.fontSize = '12px';
+      upBtn.textContent = '↑';
+      upBtn.title = '前移一位';
+      upBtn.disabled = listIdx === 0;
+      upBtn.onclick = () => shiftProductOrder(prod.id, -1);
+
+      const downBtn = document.createElement('button');
+      downBtn.className = 'icon-btn';
+      downBtn.style.width = '26px';
+      downBtn.style.height = '26px';
+      downBtn.style.fontSize = '12px';
+      downBtn.textContent = '↓';
+      downBtn.title = '后移一位';
+      downBtn.disabled = listIdx === list.length - 1;
+      downBtn.onclick = () => shiftProductOrder(prod.id, 1);
+
       const editBtn = document.createElement('button');
       editBtn.className = 'btn btn-ghost btn-sm';
       editBtn.textContent = '编辑';
       editBtn.onclick = () => openProductModal(prod);
 
+      headBtns.appendChild(upBtn);
+      headBtns.appendChild(downBtn);
       headBtns.appendChild(logBtn);
       headBtns.appendChild(toTaskBtn);
       headBtns.appendChild(editBtn);
