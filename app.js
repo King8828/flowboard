@@ -537,6 +537,11 @@
     addManualNewsBtn: document.getElementById('addManualNewsBtn'),
     newsFilterTabs: document.getElementById('newsFilterTabs'),
     markAllReadBtn: document.getElementById('markAllReadBtn'),
+    readTodayNewsBtn: document.getElementById('readTodayNewsBtn'),
+    newsPlayerNextBtn: document.getElementById('newsPlayerNextBtn'),
+    newsPlayerStopBtn: document.getElementById('newsPlayerStopBtn'),
+    newsReadRateSelect: document.getElementById('newsReadRateSelect'),
+    newsPlayerStatus: document.getElementById('newsPlayerStatus'),
     newsList: document.getElementById('newsList'),
 
     // Shortcuts modal
@@ -2968,6 +2973,292 @@
     return cleanEn.find(v => /^en[-_]US/i.test(v.lang)) || cleanEn[0] || list.find(v => /^en/i.test(v.lang)) || null;
   }
 
+  function pickChineseVoice(voices) {
+    const list = voices && voices.length ? voices : loadVoicesList();
+    const zhList = list.filter(v => /^zh[-_]?(CN|Hans|SG|HK|TW)?/i.test(v.lang));
+    const preferred = ['Tingting', 'Ting-Ting', 'Li-Mu', 'Yu-shu', 'Google 普通话', 'Xiaoxiao', 'Mei-Jia', 'Sinji'];
+    for (const name of preferred) {
+      const found = zhList.find(v => v.name.includes(name));
+      if (found) return found;
+    }
+    return zhList.find(v => /^zh[-_]CN/i.test(v.lang)) || zhList[0] || null;
+  }
+
+  function cleanTextForSpeech(raw) {
+    return String(raw || '')
+      .replace(/https?:\/\/\S+/g, '')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/\/[^/\n]{1,30}\//g, ' ') // strip IPA phonetics like /ˈsɪm.pəl/
+      .replace(/^[>\-*•#]+\s*/gm, '')
+      .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{1F1E6}-\u{1F1FF}]/gu, '') // strip emojis & flags
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function splitIntoSpeechChunks(text, maxLen = 78) {
+    const cleaned = cleanTextForSpeech(text);
+    if (!cleaned) return [];
+    const sentences = cleaned.split(/(?<=[。！？!?；;])\s*/).filter(Boolean);
+    const chunks = [];
+    let buf = '';
+    for (const s of sentences) {
+      if ((buf + s).length <= maxLen) {
+        buf += s;
+      } else {
+        if (buf) chunks.push(buf.trim());
+        if (s.length <= maxLen) {
+          buf = s;
+        } else {
+          // Hard split very long clauses by comma
+          const sub = s.split(/(?<=[，,])\s*/).filter(Boolean);
+          let subBuf = '';
+          for (const part of sub) {
+            if ((subBuf + part).length <= maxLen) subBuf += part;
+            else {
+              if (subBuf) chunks.push(subBuf.trim());
+              subBuf = part;
+            }
+          }
+          buf = subBuf;
+        }
+      }
+    }
+    if (buf.trim()) chunks.push(buf.trim());
+    return chunks;
+  }
+
+  // Mobile-safe sequential queue player for Today's News
+  const newsPlayer = {
+    queue: [], // [{ text, lang, sectionTitle, itemId }]
+    index: 0,
+    state: 'idle', // 'idle' | 'playing' | 'paused'
+    runToken: 0,
+    currentUtter: null
+  };
+
+  function getLatestDateNewsItems() {
+    if (!state.news || state.news.length === 0) return { dateKey: '', items: [] };
+    const todayStr = todayISO();
+    const todayItems = state.news.filter(n => extractNewsDateKey(n) === todayStr);
+    if (todayItems.length > 0) {
+      return { dateKey: todayStr, items: todayItems };
+    }
+    // Fallback to the newest date available so clicking always works even before 07:12
+    const newestDate = state.news
+      .map(extractNewsDateKey)
+      .sort((a, b) => b.localeCompare(a))[0];
+    return {
+      dateKey: newestDate || todayStr,
+      items: state.news.filter(n => extractNewsDateKey(n) === newestDate)
+    };
+  }
+
+  function buildTodayNewsSpeechQueue() {
+    const { dateKey, items } = getLatestDateNewsItems();
+    if (items.length === 0) return [];
+
+    // Order from earliest-to-latest section in natural reading order (reverse of unshift if same day, or keep digest_idx order)
+    const ordered = [...items].sort((a, b) => {
+      const ma = String(a.id || '').match(/_(\d+)$/);
+      const mb = String(b.id || '').match(/_(\d+)$/);
+      if (ma && mb) return Number(ma[1]) - Number(mb[1]);
+      return (a.publishedAt || 0) - (b.publishedAt || 0);
+    });
+
+    const queue = [];
+    const dateLabel = dateKey === todayISO() ? '今日资讯' : `${dateKey} 资讯`;
+    queue.push({
+      text: `开始为您播报${dateLabel}，共${ordered.length}个板块。`,
+      lang: 'zh-CN',
+      sectionTitle: dateLabel,
+      itemId: null
+    });
+
+    ordered.forEach(item => {
+      const sectionTitle = cleanTextForSpeech(
+        String(item.title || '').replace(/\s*\(20\d{2}-\d{2}-\d{2}\)\s*$/, '')
+      );
+      if (sectionTitle) {
+        queue.push({
+          text: sectionTitle,
+          lang: 'zh-CN',
+          sectionTitle,
+          itemId: item.id
+        });
+      }
+
+      const rawLines = String(item.summary || '').split(/\r?\n/);
+      rawLines.forEach(rawLine => {
+        const line = rawLine.trim();
+        if (!line || line === '---') return;
+
+        // Detect English quote line so we switch cleanly to English voice
+        const quoteMatch = line.match(/["“]([A-Za-z][A-Za-z0-9\s,'’.;:!?-]{6,})["”]/);
+        if (quoteMatch) {
+          queue.push({
+            text: quoteMatch[1].trim(),
+            lang: 'en-US',
+            sectionTitle,
+            itemId: item.id
+          });
+          return;
+        }
+
+        const chunks = splitIntoSpeechChunks(line, 78);
+        chunks.forEach(chunk => {
+          const latin = (chunk.match(/[A-Za-z]/g) || []).length;
+          const lang = latin > 16 && latin / Math.max(1, chunk.length) > 0.55 ? 'en-US' : 'zh-CN';
+          queue.push({
+            text: chunk,
+            lang,
+            sectionTitle,
+            itemId: item.id
+          });
+        });
+      });
+    });
+
+    queue.push({
+      text: '今日资讯播报完毕，祝你今天工作顺利。',
+      lang: 'zh-CN',
+      sectionTitle: '播报完毕',
+      itemId: null
+    });
+
+    return queue;
+  }
+
+  function highlightReadingCard(itemId) {
+    els.newsList.querySelectorAll('.news-item.reading-now').forEach(el => el.classList.remove('reading-now'));
+    if (!itemId) return;
+    const target = els.newsList.querySelector(`.news-item[data-news-id="${CSS.escape(itemId)}"]`);
+    if (target) {
+      target.classList.add('reading-now');
+      target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }
+
+  function updateNewsPlayerUI() {
+    const isPlaying = newsPlayer.state === 'playing';
+    const isPaused = newsPlayer.state === 'paused';
+
+    if (isPlaying) {
+      els.readTodayNewsBtn.textContent = '⏸ 暂停朗读';
+    } else if (isPaused) {
+      els.readTodayNewsBtn.textContent = '▶ 继续朗读';
+    } else {
+      els.readTodayNewsBtn.textContent = '🎧 一键朗读今日资讯';
+    }
+
+    els.newsPlayerNextBtn.hidden = newsPlayer.state === 'idle';
+    els.newsPlayerStopBtn.hidden = newsPlayer.state === 'idle';
+    els.newsPlayerStatus.hidden = newsPlayer.state === 'idle';
+
+    if (newsPlayer.state !== 'idle' && newsPlayer.queue[newsPlayer.index]) {
+      const cur = newsPlayer.queue[newsPlayer.index];
+      const prefix = isPaused ? '已暂停' : '正在朗读';
+      els.newsPlayerStatus.textContent = `${prefix}：${cur.sectionTitle} (${newsPlayer.index + 1}/${
+        newsPlayer.queue.length
+      })`;
+      highlightReadingCard(cur.itemId);
+    } else {
+      highlightReadingCard(null);
+    }
+  }
+
+  function stopTodayNewsPlayback() {
+    newsPlayer.runToken++;
+    newsPlayer.state = 'idle';
+    newsPlayer.queue = [];
+    newsPlayer.index = 0;
+    newsPlayer.currentUtter = null;
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    updateNewsPlayerUI();
+  }
+
+  function speakQueueAtCurrentIndex(token) {
+    if (token !== newsPlayer.runToken || newsPlayer.state !== 'playing') return;
+    if (newsPlayer.index >= newsPlayer.queue.length) {
+      stopTodayNewsPlayback();
+      showToast('今日资讯朗读完毕 🎧');
+      return;
+    }
+
+    const entry = newsPlayer.queue[newsPlayer.index];
+    updateNewsPlayerUI();
+
+    const voices = loadVoicesList();
+    const voice = entry.lang === 'en-US' ? pickEnglishVoice(voices) : pickChineseVoice(voices);
+    const rate = Number(els.newsReadRateSelect.value) || 1.0;
+
+    const utter = new SpeechSynthesisUtterance(entry.text);
+    utter.lang = voice ? voice.lang : entry.lang;
+    utter.rate = entry.lang === 'en-US' ? Math.max(0.75, Math.min(1.05, rate * 0.95)) : rate;
+    utter.pitch = 1.0;
+    utter.volume = 1.0;
+    if (voice) utter.voice = voice;
+
+    // Retain reference to avoid Safari/Chrome garbage-collecting active utterance mid-speech
+    newsPlayer.currentUtter = utter;
+
+    utter.onend = () => {
+      if (token !== newsPlayer.runToken || newsPlayer.state !== 'playing') return;
+      newsPlayer.index++;
+      speakQueueAtCurrentIndex(token);
+    };
+
+    utter.onerror = () => {
+      if (token !== newsPlayer.runToken || newsPlayer.state !== 'playing') return;
+      newsPlayer.index++;
+      speakQueueAtCurrentIndex(token);
+    };
+
+    window.speechSynthesis.speak(utter);
+  }
+
+  function toggleReadTodayNews() {
+    if (!('speechSynthesis' in window)) {
+      showToast('当前浏览器不支持语音朗读');
+      return;
+    }
+
+    // Pause (chunk-based: 100% reliable on iOS Safari where native pause/resume freezes)
+    if (newsPlayer.state === 'playing') {
+      newsPlayer.runToken++;
+      newsPlayer.state = 'paused';
+      window.speechSynthesis.cancel();
+      updateNewsPlayerUI();
+      return;
+    }
+
+    // Resume from paused chunk synchronously inside click handler (iOS Safari gesture-safe)
+    if (newsPlayer.state === 'paused' && newsPlayer.queue.length > 0) {
+      stopEnglishSpeech();
+      newsPlayer.state = 'playing';
+      const token = ++newsPlayer.runToken;
+      speakQueueAtCurrentIndex(token);
+      return;
+    }
+
+    // Start fresh synchronously inside click handler (critical for iOS Safari audio unlock!)
+    stopEnglishSpeech();
+    const queue = buildTodayNewsSpeechQueue();
+    if (queue.length === 0) {
+      showToast('暂无可朗读的资讯内容');
+      return;
+    }
+
+    window.speechSynthesis.cancel();
+    newsPlayer.queue = queue;
+    newsPlayer.index = 0;
+    newsPlayer.state = 'playing';
+    const token = ++newsPlayer.runToken;
+    speakQueueAtCurrentIndex(token);
+  }
+
   function stopEnglishSpeech() {
     clearTimeout(speechStartTimer);
     speechStartTimer = null;
@@ -2987,6 +3278,7 @@
     }
     const wasSameBtn = activeSpeechBtn === btnEl && (window.speechSynthesis.speaking || speechStartTimer);
     const needCancelDelay = window.speechSynthesis.speaking || window.speechSynthesis.pending;
+    if (newsPlayer.state !== 'idle') stopTodayNewsPlayback();
     stopEnglishSpeech();
     if (wasSameBtn) return;
 
@@ -3094,6 +3386,7 @@
       items.forEach(item => {
         const card = document.createElement('article');
         card.className = `news-item ${item.read ? 'read' : 'unread'}`;
+        card.dataset.newsId = item.id;
 
         const top = document.createElement('div');
         top.className = 'news-item-top';
@@ -3292,6 +3585,7 @@
 
   function closeNewsDrawer() {
     stopEnglishSpeech();
+    stopTodayNewsPlayback();
     els.newsDrawerBackdrop.hidden = true;
   }
 
@@ -3357,6 +3651,32 @@
     saveState();
     renderNews();
     showToast('已全部标为已读');
+  });
+
+  els.readTodayNewsBtn.addEventListener('click', toggleReadTodayNews);
+
+  els.newsPlayerNextBtn.addEventListener('click', () => {
+    if (newsPlayer.state === 'idle') return;
+    newsPlayer.runToken++;
+    window.speechSynthesis.cancel();
+    newsPlayer.index = Math.min(newsPlayer.queue.length - 1, newsPlayer.index + 1);
+    if (newsPlayer.state === 'playing') {
+      const token = ++newsPlayer.runToken;
+      speakQueueAtCurrentIndex(token);
+    } else {
+      updateNewsPlayerUI();
+    }
+  });
+
+  els.newsPlayerStopBtn.addEventListener('click', stopTodayNewsPlayback);
+
+  els.newsReadRateSelect.addEventListener('change', () => {
+    if (newsPlayer.state === 'playing') {
+      newsPlayer.runToken++;
+      window.speechSynthesis.cancel();
+      const token = ++newsPlayer.runToken;
+      speakQueueAtCurrentIndex(token);
+    }
   });
 
   // Local File System Access Sync
