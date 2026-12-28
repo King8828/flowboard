@@ -294,6 +294,7 @@
             boardId: p.boardId || defaultBoardId,
             name: p.name || '未命名产品',
             channel: p.channel || '',
+            productType: p.productType || '',
             status: p.status || 'optimizing',
             focus: p.focus || '',
             metrics: Array.isArray(p.metrics)
@@ -496,6 +497,7 @@
     productIdInput: document.getElementById('productIdInput'),
     productNameInput: document.getElementById('productNameInput'),
     productChannelInput: document.getElementById('productChannelInput'),
+    productTypeInput: document.getElementById('productTypeInput'),
     productStatusInput: document.getElementById('productStatusInput'),
     productFocusInput: document.getElementById('productFocusInput'),
     fillPresetMetricsBtn: document.getElementById('fillPresetMetricsBtn'),
@@ -1618,6 +1620,11 @@
     achieved: '✅ 已达标'
   };
 
+  const PRODUCT_TYPE_LABELS = {
+    spot: '📦 现货',
+    custom: '🛠 定制'
+  };
+
   function currentBoardProducts() {
     return (state.products || []).filter(p => p.boardId === state.activeBoardId);
   }
@@ -1656,10 +1663,15 @@
   function renderProductsView() {
     const all = currentBoardProducts();
     const list = all.filter(p => {
-      if (ui.productStatus !== 'all' && p.status !== ui.productStatus) return false;
+      if (ui.productStatus === 'spot' || ui.productStatus === 'custom') {
+        if (p.productType !== ui.productStatus) return false;
+      } else if (ui.productStatus !== 'all' && p.status !== ui.productStatus) {
+        return false;
+      }
       if (ui.search) {
         const q = ui.search.toLowerCase();
-        const hay = `${p.name} ${p.channel || ''} ${p.focus || ''} ${(p.metrics || [])
+        const typeLabel = PRODUCT_TYPE_LABELS[p.productType] || '';
+        const hay = `${p.name} ${p.channel || ''} ${typeLabel} ${p.focus || ''} ${(p.metrics || [])
           .map(m => m.name)
           .join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -1723,6 +1735,11 @@
         <div style="min-width:0">
           <h3 class="okr-card-title">${escapeHtml(prod.name)}</h3>
           <div class="prod-badges">
+            ${
+              prod.productType && PRODUCT_TYPE_LABELS[prod.productType]
+                ? `<span class="badge type-${prod.productType}">${PRODUCT_TYPE_LABELS[prod.productType]}</span>`
+                : ''
+            }
             <span class="badge ${
               prod.status === 'optimizing' ? 'p0' : prod.status === 'achieved' ? 'recur' : 'p2'
             }">${PRODUCT_STATUS_LABELS[prod.status] || '🔥 重点优化'}</span>
@@ -1996,6 +2013,7 @@
       els.productIdInput.value = prod.id;
       els.productNameInput.value = prod.name;
       els.productChannelInput.value = prod.channel || '';
+      els.productTypeInput.value = prod.productType || '';
       els.productStatusInput.value = prod.status || 'optimizing';
       els.productFocusInput.value = prod.focus || '';
       els.deleteProductBtn.hidden = false;
@@ -2005,6 +2023,7 @@
       els.productIdInput.value = '';
       els.productNameInput.value = '';
       els.productChannelInput.value = '';
+      els.productTypeInput.value = '';
       els.productStatusInput.value = 'optimizing';
       els.productFocusInput.value = '';
       els.deleteProductBtn.hidden = true;
@@ -2113,6 +2132,7 @@
     const payload = {
       name,
       channel: els.productChannelInput.value.trim(),
+      productType: els.productTypeInput.value || '',
       status: els.productStatusInput.value || 'optimizing',
       focus: els.productFocusInput.value.trim(),
       metrics: cleanMetrics,
