@@ -91,6 +91,7 @@
       activeBoardId: 'work',
       archive: [],
       okrs: [],
+      products: [],
       newsFeedUrl: '',
       news: [
         {
@@ -257,6 +258,28 @@
             createdAt: o.createdAt || Date.now()
           }))
         : [],
+      products: Array.isArray(raw.products)
+        ? raw.products.map(p => ({
+            id: p.id || createId('prod'),
+            boardId: p.boardId || defaultBoardId,
+            name: p.name || '未命名产品',
+            channel: p.channel || '',
+            status: p.status || 'optimizing',
+            focus: p.focus || '',
+            metrics: Array.isArray(p.metrics)
+              ? p.metrics.map(m => ({
+                  id: m.id || createId('m'),
+                  name: m.name || '',
+                  current: Number(m.current) || 0,
+                  target: Math.max(0.01, Number(m.target) || 10),
+                  unit: m.unit || ''
+                }))
+              : [],
+            logs: Array.isArray(p.logs) ? p.logs : [],
+            createdAt: p.createdAt || Date.now(),
+            updatedAt: p.updatedAt || Date.now()
+          }))
+        : [],
       newsFeedUrl: typeof raw.newsFeedUrl === 'string' ? raw.newsFeedUrl : '',
       news: Array.isArray(raw.news) ? raw.news : base.news,
       updatedAt: Number(raw.updatedAt) || Date.now(),
@@ -286,7 +309,8 @@
         activeBoardId: state.activeBoardId,
         tasks: state.tasks,
         archive: state.archive,
-        okrs: state.okrs
+        okrs: state.okrs,
+        products: state.products
       })
     );
     if (undoStack.length > 30) undoStack.shift();
@@ -301,6 +325,7 @@
     state.tasks = prev.tasks;
     state.archive = prev.archive;
     state.okrs = prev.okrs || [];
+    state.products = prev.products || [];
     saveState();
     render();
     updateUndoBtn();
@@ -364,14 +389,16 @@
 
   // UI state
   const ui = {
-    view: 'kanban', // 'kanban' | 'okr'
+    view: 'kanban', // 'kanban' | 'okr' | 'products'
     search: '',
     priority: 'all', // 'all' | 'mit' | 'p0' | 'p1' | 'p2' | 'p3'
     tag: 'all',
     draggingId: null,
     editingSubtasks: [],
     editingKrs: [],
+    editingMetrics: [],
     okrMonth: currentMonthISO(),
+    productStatus: 'all', // 'all' | 'optimizing' | 'watching' | 'achieved'
     reportScope: 'today', // 'today' | 'week' | 'year'
     newsFilter: 'all' // 'all' | 'unread' | 'saved'
   };
@@ -423,6 +450,39 @@
     newKrTargetInput: document.getElementById('newKrTargetInput'),
     newKrUnitInput: document.getElementById('newKrUnitInput'),
     addKrBtn: document.getElementById('addKrBtn'),
+    productsView: document.getElementById('productsView'),
+    productStatusFilters: document.getElementById('productStatusFilters'),
+    productCountBadge: document.getElementById('productCountBadge'),
+    copyProductsBtn: document.getElementById('copyProductsBtn'),
+    newProductBtn: document.getElementById('newProductBtn'),
+    productsGrid: document.getElementById('productsGrid'),
+    productModalBackdrop: document.getElementById('productModalBackdrop'),
+    productModalTitle: document.getElementById('productModalTitle'),
+    closeProductModalBtn: document.getElementById('closeProductModalBtn'),
+    cancelProductBtn: document.getElementById('cancelProductBtn'),
+    deleteProductBtn: document.getElementById('deleteProductBtn'),
+    productForm: document.getElementById('productForm'),
+    productIdInput: document.getElementById('productIdInput'),
+    productNameInput: document.getElementById('productNameInput'),
+    productChannelInput: document.getElementById('productChannelInput'),
+    productStatusInput: document.getElementById('productStatusInput'),
+    productFocusInput: document.getElementById('productFocusInput'),
+    fillPresetMetricsBtn: document.getElementById('fillPresetMetricsBtn'),
+    productMetricsEditor: document.getElementById('productMetricsEditor'),
+    newMetricNameInput: document.getElementById('newMetricNameInput'),
+    newMetricCurrentInput: document.getElementById('newMetricCurrentInput'),
+    newMetricTargetInput: document.getElementById('newMetricTargetInput'),
+    newMetricUnitInput: document.getElementById('newMetricUnitInput'),
+    addMetricBtn: document.getElementById('addMetricBtn'),
+    productLogModalBackdrop: document.getElementById('productLogModalBackdrop'),
+    productLogModalTitle: document.getElementById('productLogModalTitle'),
+    closeProductLogBtn: document.getElementById('closeProductLogBtn'),
+    cancelProductLogBtn: document.getElementById('cancelProductLogBtn'),
+    productLogForm: document.getElementById('productLogForm'),
+    logProductIdInput: document.getElementById('logProductIdInput'),
+    logDateInput: document.getElementById('logDateInput'),
+    logMetricsInputs: document.getElementById('logMetricsInputs'),
+    logNoteInput: document.getElementById('logNoteInput'),
     viewSwitcher: document.getElementById('viewSwitcher'),
     searchInput: document.getElementById('searchInput'),
     searchClearBtn: document.getElementById('searchClearBtn'),
@@ -916,8 +976,10 @@
   function renderWorkspace() {
     els.board.hidden = ui.view !== 'kanban';
     els.okrView.hidden = ui.view !== 'okr';
+    els.productsView.hidden = ui.view !== 'products';
     if (ui.view === 'kanban') renderBoard();
-    else renderOkrView();
+    else if (ui.view === 'okr') renderOkrView();
+    else renderProductsView();
   }
 
   // Render Kanban Board
@@ -1507,6 +1569,508 @@
     });
 
     copyRichText(plainLines.join('\n'), `<div>${htmlParts.join('')}</div>`, '已复制本月 OKR 进度！');
+  });
+
+  // Product Watchlist View (产品关注)
+  const PRODUCT_STATUS_LABELS = {
+    optimizing: '🔥 重点优化',
+    watching: '👀 观察中',
+    achieved: '✅ 已达标'
+  };
+
+  function currentBoardProducts() {
+    return (state.products || []).filter(p => p.boardId === state.activeBoardId);
+  }
+
+  function renderProductsView() {
+    const all = currentBoardProducts();
+    const list = all.filter(p => {
+      if (ui.productStatus !== 'all' && p.status !== ui.productStatus) return false;
+      if (ui.search) {
+        const q = ui.search.toLowerCase();
+        const hay = `${p.name} ${p.channel || ''} ${p.focus || ''} ${(p.metrics || [])
+          .map(m => m.name)
+          .join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    els.productCountBadge.textContent = `${list.length} 款产品`;
+    els.productsGrid.innerHTML = '';
+
+    if (list.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'okr-empty';
+      empty.innerHTML = `<div>「${escapeHtml(boardNameById(state.activeBoardId))}」还没有登记关注优化的产品</div>`;
+      const btn = document.createElement('button');
+      btn.className = 'btn btn-primary';
+      btn.textContent = '+ 新增第一款关注产品';
+      btn.onclick = () => openProductModal(null);
+      empty.appendChild(btn);
+      els.productsGrid.appendChild(empty);
+      return;
+    }
+
+    list.forEach(prod => {
+      const card = document.createElement('article');
+      card.className = `prod-card status-${prod.status || 'optimizing'}`;
+
+      const head = document.createElement('div');
+      head.className = 'okr-card-head';
+      head.innerHTML = `
+        <div style="min-width:0">
+          <h3 class="okr-card-title">${escapeHtml(prod.name)}</h3>
+          <div class="prod-badges">
+            <span class="badge ${
+              prod.status === 'optimizing' ? 'p0' : prod.status === 'achieved' ? 'recur' : 'p2'
+            }">${PRODUCT_STATUS_LABELS[prod.status] || '🔥 重点优化'}</span>
+            ${prod.channel ? `<span class="badge">${escapeHtml(prod.channel)}</span>` : ''}
+          </div>
+        </div>
+      `;
+
+      const headBtns = document.createElement('div');
+      headBtns.className = 'okr-topbar-actions';
+
+      const logBtn = document.createElement('button');
+      logBtn.className = 'btn btn-primary btn-sm';
+      logBtn.textContent = '+ 记录数据';
+      logBtn.onclick = () => openProductLogModal(prod);
+
+      const toTaskBtn = document.createElement('button');
+      toTaskBtn.className = 'btn btn-ghost btn-sm';
+      toTaskBtn.textContent = '+ 转任务';
+      toTaskBtn.title = '一键生成优化任务到「今日聚焦」';
+      toTaskBtn.onclick = () => {
+        pushUndoSnapshot();
+        state.tasks.unshift({
+          id: createId(),
+          boardId: state.activeBoardId,
+          title: `优化产品：${prod.name}`,
+          desc: [prod.channel ? `渠道：${prod.channel}` : '', prod.focus ? `优化方向：${prod.focus}` : '']
+            .filter(Boolean)
+            .join('\n'),
+          column: 'today',
+          priority: prod.status === 'optimizing' ? 'p0' : 'p1',
+          mit: false,
+          due: todayISO(),
+          recurrence: 'none',
+          tags: ['产品优化'],
+          subtasks: [],
+          pomodoros: 0,
+          estPomodoros: 0,
+          deferredDate: '',
+          createdAt: Date.now(),
+          completedAt: null
+        });
+        saveState();
+        renderStats();
+        showToast('已生成优化任务到「今日聚焦」');
+      };
+
+      const editBtn = document.createElement('button');
+      editBtn.className = 'btn btn-ghost btn-sm';
+      editBtn.textContent = '编辑';
+      editBtn.onclick = () => openProductModal(prod);
+
+      headBtns.appendChild(logBtn);
+      headBtns.appendChild(toTaskBtn);
+      headBtns.appendChild(editBtn);
+      head.appendChild(headBtns);
+      card.appendChild(head);
+
+      if (prod.focus) {
+        const focusEl = document.createElement('div');
+        focusEl.className = 'okr-card-note';
+        focusEl.textContent = prod.focus;
+        card.appendChild(focusEl);
+      }
+
+      // Metrics tiles
+      if (prod.metrics && prod.metrics.length > 0) {
+        const grid = document.createElement('div');
+        grid.className = 'prod-metrics-grid';
+        prod.metrics.forEach(m => {
+          const pct = calcKrPct(m);
+          const gap = formatKrGap(m);
+          const unit = m.unit || '';
+          const tile = document.createElement('div');
+          tile.className = 'prod-metric-tile';
+          tile.innerHTML = `
+            <div class="prod-metric-name">${escapeHtml(m.name)}</div>
+            <div class="prod-metric-vals">
+              <span class="prod-metric-cur">${formatNum(m.current)}${escapeHtml(unit)}</span>
+              <span class="prod-metric-target">目标 ${formatNum(m.target)}${escapeHtml(unit)}</span>
+            </div>
+            <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
+            <span class="okr-gap-badge ${gap.done ? 'done' : ''}" style="align-self:flex-start">${escapeHtml(
+            gap.text
+          )}</span>
+          `;
+          grid.appendChild(tile);
+        });
+        card.appendChild(grid);
+      }
+
+      // Optimization check-in logs
+      const logs = prod.logs || [];
+      const logsBox = document.createElement('div');
+      logsBox.className = 'prod-logs-box';
+      logsBox.innerHTML = `<div class="prod-logs-head"><span>优化与数据记录 (${logs.length})</span></div>`;
+
+      if (logs.length === 0) {
+        const emptyLog = document.createElement('div');
+        emptyLog.className = 'form-hint';
+        emptyLog.textContent = '暂无数据记录，点右上角「+ 记录数据」随时打卡跟踪优化效果。';
+        logsBox.appendChild(emptyLog);
+      } else {
+        logs.slice(0, 4).forEach(lg => {
+          const row = document.createElement('div');
+          row.className = 'prod-log-item';
+          const topRow = document.createElement('div');
+          topRow.className = 'prod-log-top';
+          topRow.innerHTML = `<span>${escapeHtml(lg.date || '')}</span>`;
+
+          const delLog = document.createElement('button');
+          delLog.className = 'subtask-del';
+          delLog.style.fontSize = '13px';
+          delLog.innerHTML = '&times;';
+          delLog.title = '删除这条记录';
+          delLog.onclick = () => {
+            pushUndoSnapshot();
+            prod.logs = (prod.logs || []).filter(x => x.id !== lg.id);
+            prod.updatedAt = Date.now();
+            saveState();
+            renderProductsView();
+          };
+          topRow.appendChild(delLog);
+          row.appendChild(topRow);
+
+          if (lg.snapshot) {
+            const snap = document.createElement('div');
+            snap.className = 'prod-log-snapshot';
+            snap.textContent = lg.snapshot;
+            row.appendChild(snap);
+          }
+
+          if (lg.note) {
+            const note = document.createElement('div');
+            note.className = 'prod-log-note';
+            note.textContent = lg.note;
+            row.appendChild(note);
+          }
+
+          logsBox.appendChild(row);
+        });
+      }
+
+      card.appendChild(logsBox);
+      els.productsGrid.appendChild(card);
+    });
+  }
+
+  function renderProductMetricsEditor() {
+    els.productMetricsEditor.innerHTML = '';
+    ui.editingMetrics.forEach((m, idx) => {
+      const row = document.createElement('div');
+      row.className = 'okr-kr-edit-row';
+
+      const nameIn = document.createElement('input');
+      nameIn.type = 'text';
+      nameIn.value = m.name;
+      nameIn.placeholder = '指标名';
+      nameIn.oninput = () => (ui.editingMetrics[idx].name = nameIn.value);
+
+      const curIn = document.createElement('input');
+      curIn.type = 'number';
+      curIn.step = 'any';
+      curIn.value = formatNum(m.current);
+      curIn.oninput = () => (ui.editingMetrics[idx].current = Math.max(0, Number(curIn.value) || 0));
+
+      const targetIn = document.createElement('input');
+      targetIn.type = 'number';
+      targetIn.step = 'any';
+      targetIn.min = 0.01;
+      targetIn.value = formatNum(m.target);
+      targetIn.oninput = () => (ui.editingMetrics[idx].target = Math.max(0.01, Number(targetIn.value) || 1));
+
+      const unitIn = document.createElement('input');
+      unitIn.type = 'text';
+      unitIn.value = m.unit || '';
+      unitIn.oninput = () => (ui.editingMetrics[idx].unit = unitIn.value.trim());
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'subtask-del';
+      delBtn.innerHTML = '&times;';
+      delBtn.onclick = () => {
+        ui.editingMetrics.splice(idx, 1);
+        renderProductMetricsEditor();
+      };
+
+      row.appendChild(nameIn);
+      row.appendChild(curIn);
+      row.appendChild(targetIn);
+      row.appendChild(unitIn);
+      row.appendChild(delBtn);
+      els.productMetricsEditor.appendChild(row);
+    });
+  }
+
+  function addMetricFromInput() {
+    const name = els.newMetricNameInput.value.trim();
+    if (!name) return;
+    const current = Math.max(0, Number(els.newMetricCurrentInput.value) || 0);
+    const target = Math.max(0.01, Number(els.newMetricTargetInput.value) || 10);
+    const unit = els.newMetricUnitInput.value.trim();
+    ui.editingMetrics.push({ id: createId('m'), name, current, target, unit });
+    els.newMetricNameInput.value = '';
+    els.newMetricCurrentInput.value = 0;
+    renderProductMetricsEditor();
+    els.newMetricNameInput.focus();
+  }
+
+  function openProductModal(prod = null) {
+    if (prod) {
+      els.productModalTitle.textContent = '编辑关注产品';
+      els.productIdInput.value = prod.id;
+      els.productNameInput.value = prod.name;
+      els.productChannelInput.value = prod.channel || '';
+      els.productStatusInput.value = prod.status || 'optimizing';
+      els.productFocusInput.value = prod.focus || '';
+      els.deleteProductBtn.hidden = false;
+      ui.editingMetrics = (prod.metrics || []).map(m => ({ ...m }));
+    } else {
+      els.productModalTitle.textContent = '新增关注产品';
+      els.productIdInput.value = '';
+      els.productNameInput.value = '';
+      els.productChannelInput.value = '';
+      els.productStatusInput.value = 'optimizing';
+      els.productFocusInput.value = '';
+      els.deleteProductBtn.hidden = true;
+      ui.editingMetrics = [];
+    }
+    els.newMetricNameInput.value = '';
+    els.newMetricCurrentInput.value = 0;
+    els.newMetricTargetInput.value = 10;
+    els.newMetricUnitInput.value = '%';
+    renderProductMetricsEditor();
+    els.productModalBackdrop.hidden = false;
+    setTimeout(() => els.productNameInput.focus(), 30);
+  }
+
+  function closeProductModal() {
+    els.productModalBackdrop.hidden = true;
+  }
+
+  function openProductLogModal(prod) {
+    els.productLogModalTitle.textContent = `记录数据 · ${prod.name}`;
+    els.logProductIdInput.value = prod.id;
+    els.logDateInput.value = todayISO();
+    els.logNoteInput.value = '';
+
+    els.logMetricsInputs.innerHTML = '';
+    (prod.metrics || []).forEach(m => {
+      const row = document.createElement('div');
+      row.className = 'log-metric-row';
+      row.innerHTML = `<span>${escapeHtml(m.name)} (目标 ${formatNum(m.target)}${escapeHtml(m.unit || '')})</span>`;
+      const inp = document.createElement('input');
+      inp.type = 'number';
+      inp.step = 'any';
+      inp.dataset.metricId = m.id;
+      inp.value = formatNum(m.current);
+      row.appendChild(inp);
+      els.logMetricsInputs.appendChild(row);
+    });
+    if (!prod.metrics || prod.metrics.length === 0) {
+      els.logMetricsInputs.innerHTML = '<div class="form-hint">该产品未设置量化指标，可直接填写下方优化日志。</div>';
+    }
+
+    els.productLogModalBackdrop.hidden = false;
+    setTimeout(() => els.logNoteInput.focus(), 30);
+  }
+
+  function closeProductLogModal() {
+    els.productLogModalBackdrop.hidden = true;
+  }
+
+  els.productStatusFilters.addEventListener('click', e => {
+    const btn = e.target.closest('.chip');
+    if (!btn) return;
+    ui.productStatus = btn.dataset.status;
+    els.productStatusFilters.querySelectorAll('.chip').forEach(c => c.classList.remove('active'));
+    btn.classList.add('active');
+    renderProductsView();
+  });
+
+  els.newProductBtn.addEventListener('click', () => openProductModal(null));
+  els.closeProductModalBtn.addEventListener('click', closeProductModal);
+  els.cancelProductBtn.addEventListener('click', closeProductModal);
+  els.productModalBackdrop.addEventListener('click', e => {
+    if (e.target === els.productModalBackdrop) closeProductModal();
+  });
+
+  els.fillPresetMetricsBtn.addEventListener('click', () => {
+    const existingNames = new Set(ui.editingMetrics.map(m => m.name));
+    const presets = [
+      { name: '日均访客', current: 0, target: 300, unit: '人' },
+      { name: '点击率', current: 0, target: 5, unit: '%' },
+      { name: '日询盘量', current: 0, target: 15, unit: '条' },
+      { name: '转化率', current: 0, target: 3, unit: '%' }
+    ];
+    presets.forEach(p => {
+      if (!existingNames.has(p.name)) ui.editingMetrics.push({ id: createId('m'), ...p });
+    });
+    renderProductMetricsEditor();
+  });
+
+  els.addMetricBtn.addEventListener('click', addMetricFromInput);
+  els.newMetricNameInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addMetricFromInput();
+    }
+  });
+
+  els.productForm.addEventListener('submit', e => {
+    e.preventDefault();
+    const name = els.productNameInput.value.trim();
+    if (!name) return;
+    if (els.newMetricNameInput.value.trim()) addMetricFromInput();
+
+    pushUndoSnapshot();
+    const id = els.productIdInput.value;
+    const cleanMetrics = ui.editingMetrics
+      .map(m => ({
+        id: m.id || createId('m'),
+        name: String(m.name || '').trim(),
+        current: Math.max(0, Number(m.current) || 0),
+        target: Math.max(0.01, Number(m.target) || 10),
+        unit: String(m.unit || '').trim()
+      }))
+      .filter(m => m.name);
+
+    const payload = {
+      name,
+      channel: els.productChannelInput.value.trim(),
+      status: els.productStatusInput.value || 'optimizing',
+      focus: els.productFocusInput.value.trim(),
+      metrics: cleanMetrics,
+      updatedAt: Date.now()
+    };
+
+    if (id) {
+      const existing = state.products.find(p => p.id === id);
+      if (existing) Object.assign(existing, payload);
+      showToast('关注产品已更新');
+    } else {
+      state.products.unshift({
+        id: createId('prod'),
+        boardId: state.activeBoardId,
+        ...payload,
+        logs: [],
+        createdAt: Date.now()
+      });
+      showToast('已新增关注产品');
+    }
+
+    saveState();
+    closeProductModal();
+    renderProductsView();
+  });
+
+  els.deleteProductBtn.addEventListener('click', () => {
+    const id = els.productIdInput.value;
+    if (!id) return;
+    if (confirm('确定删除这款关注产品及其数据记录吗？（可用 Cmd/Ctrl+Z 撤销）')) {
+      pushUndoSnapshot();
+      state.products = state.products.filter(p => p.id !== id);
+      saveState();
+      closeProductModal();
+      renderProductsView();
+      showToast('产品已删除');
+    }
+  });
+
+  els.closeProductLogBtn.addEventListener('click', closeProductLogModal);
+  els.cancelProductLogBtn.addEventListener('click', closeProductLogModal);
+  els.productLogModalBackdrop.addEventListener('click', e => {
+    if (e.target === els.productLogModalBackdrop) closeProductLogModal();
+  });
+
+  els.productLogForm.addEventListener('submit', e => {
+    e.preventDefault();
+    const prodId = els.logProductIdInput.value;
+    const prod = state.products.find(p => p.id === prodId);
+    if (!prod) return;
+
+    pushUndoSnapshot();
+    const snapshots = [];
+    els.logMetricsInputs.querySelectorAll('input[data-metric-id]').forEach(inp => {
+      const m = (prod.metrics || []).find(x => x.id === inp.dataset.metricId);
+      if (!m) return;
+      const prev = Number(m.current) || 0;
+      const next = Math.max(0, Number(inp.value) || 0);
+      m.current = next;
+      const unit = m.unit || '';
+      if (prev !== next) {
+        snapshots.push(`${m.name} ${formatNum(prev)}→${formatNum(next)}${unit}`);
+      } else {
+        snapshots.push(`${m.name} ${formatNum(next)}${unit}`);
+      }
+    });
+
+    prod.logs = prod.logs || [];
+    prod.logs.unshift({
+      id: createId('plog'),
+      date: els.logDateInput.value || todayISO(),
+      snapshot: snapshots.join(' · '),
+      note: els.logNoteInput.value.trim(),
+      createdAt: Date.now()
+    });
+    prod.updatedAt = Date.now();
+    saveState();
+    closeProductLogModal();
+    renderProductsView();
+    showToast('已记录最新产品数据 ✓');
+  });
+
+  els.copyProductsBtn.addEventListener('click', () => {
+    const list = currentBoardProducts();
+    if (list.length === 0) {
+      showToast('暂无产品数据可复制');
+      return;
+    }
+    const header = `重点产品优化数据汇总 (${todayISO()})`;
+    const plainLines = [header, ''];
+    const htmlParts = [`<div style="font-size:15px;font-weight:700;margin-bottom:8px;">${escapeHtml(header)}</div>`];
+
+    list.forEach((p, i) => {
+      const title = `${i + 1}. ${p.name}${p.channel ? ` [${p.channel}]` : ''}（${
+        PRODUCT_STATUS_LABELS[p.status] || '重点优化'
+      }）`;
+      plainLines.push(title);
+      htmlParts.push(`<div style="font-size:14px;font-weight:600;color:#1d1d1f;margin-top:6px;">${escapeHtml(title)}</div>`);
+      if (p.metrics && p.metrics.length) {
+        const mLine = p.metrics
+          .map(m => `${m.name}: ${formatNum(m.current)}/${formatNum(m.target)}${m.unit || ''} (${formatKrGap(m).text})`)
+          .join('；');
+        plainLines.push(`   · 指标：${mLine}`);
+        htmlParts.push(`<div style="font-size:12px;color:#6e6e73;padding-left:18px;">· 指标：${escapeHtml(mLine)}</div>`);
+      }
+      if (p.focus) {
+        plainLines.push(`   · 优化方向：${p.focus}`);
+        htmlParts.push(`<div style="font-size:12px;color:#6e6e73;padding-left:18px;">· 优化方向：${escapeHtml(p.focus)}</div>`);
+      }
+      if (p.logs && p.logs[0]) {
+        const latest = `${p.logs[0].date} ${p.logs[0].note}`;
+        plainLines.push(`   · 最新进展：${latest}`);
+        htmlParts.push(`<div style="font-size:12px;color:#6e6e73;padding-left:18px;">· 最新进展：${escapeHtml(latest)}</div>`);
+      }
+    });
+
+    copyRichText(plainLines.join('\n'), `<div>${htmlParts.join('')}</div>`, '已复制产品数据汇总！');
   });
 
   function createCardElement(task, inMatrix = false) {
@@ -2527,11 +3091,19 @@
       }
     });
 
+    const mergedProdMap = new Map((remote.products || []).map(p => [p.id, p]));
+    (local.products || []).forEach(lp => {
+      if (!mergedProdMap.has(lp.id) && (lp.createdAt || 0) > baseSyncTs) {
+        mergedProdMap.set(lp.id, lp);
+      }
+    });
+
     const merged = {
       ...remote,
       tasks: [...addedLocal, ...mergedTasks],
       archive: Array.from(mergedArchiveMap.values()),
       okrs: Array.from(mergedOkrMap.values()),
+      products: Array.from(mergedProdMap.values()),
       updatedAt: Date.now()
     };
     return merged;
@@ -3761,6 +4333,8 @@
       else if (!els.newsDrawerBackdrop.hidden) closeNewsDrawer();
       else if (!els.taskModalBackdrop.hidden) closeTaskModal();
       else if (!els.okrModalBackdrop.hidden) closeOkrModal();
+      else if (!els.productLogModalBackdrop.hidden) closeProductLogModal();
+      else if (!els.productModalBackdrop.hidden) closeProductModal();
       else if (!els.reviewModalBackdrop.hidden) els.reviewModalBackdrop.hidden = true;
       else if (!els.archiveModalBackdrop.hidden) els.archiveModalBackdrop.hidden = true;
       else if (!els.syncModalBackdrop.hidden) closeSyncModal();
