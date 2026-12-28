@@ -1156,14 +1156,16 @@ html, body {
 }
 
 .prod-metric-cur {
-  font-size: 16px;
+  font-size: 15.5px;
   font-weight: 700;
   color: var(--text);
+  white-space: nowrap;
 }
 
 .prod-metric-target {
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .prod-logs-box {
