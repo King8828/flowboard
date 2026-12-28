@@ -1070,6 +1070,23 @@ html, body {
   box-shadow: var(--shadow-md), var(--glass-inner-highlight);
 }
 
+.prod-card[draggable="true"] {
+  cursor: grab;
+}
+
+.prod-card[draggable="true"]:active {
+  cursor: grabbing;
+}
+
+.prod-card.dragging {
+  opacity: 0.45;
+  transform: scale(0.98);
+}
+
+.prod-card.drag-over {
+  box-shadow: 0 0 0 2.5px var(--accent), var(--shadow-md);
+}
+
 .prod-card.status-optimizing { border-top-color: var(--p0); }
 .prod-card.status-watching { border-top-color: var(--accent); }
 .prod-card.status-achieved { border-top-color: var(--success); }
